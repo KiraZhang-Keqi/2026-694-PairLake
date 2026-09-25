@@ -15,6 +15,12 @@ Every day, pull daily stock prices → land them in **MinIO** and clean them wit
 
 ## Architecture
 
+![PairLake architecture](architecture.png)
+
+<details>
+<summary>Data-flow detail (Mermaid, auto-drawn by GitHub)</summary>
+
+
 ```mermaid
 flowchart LR
   SRC["Market data vendor<br/>prices · tickers · splits/dividends<br/>(#18 #19 #27 #28)"]
@@ -39,6 +45,8 @@ flowchart LR
   AF -.->|"schedules"| STAR
   AF -.->|"schedules"| GOLD
 ```
+
+</details>
 
 **Cross-cutting:** Docker environment (#1) underneath everything · Layer contracts (#2) define every table · Benchmarks (#10) measure the design · Delivery (#11).
 
