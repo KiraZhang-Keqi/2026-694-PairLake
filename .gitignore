@@ -1,0 +1,23 @@
+# Data never goes in git (it lives in MinIO / DuckDB)
+data/
+*.parquet
+*.duckdb
+*.duckdb.wal
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+
+# Airflow / Spark runtime
+logs/
+spark-warehouse/
+metastore_db/
+
+# OS / editors
+.DS_Store
+.idea/

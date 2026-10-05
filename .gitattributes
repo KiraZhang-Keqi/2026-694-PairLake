@@ -1,0 +1,4 @@
+# Keep Unix line endings so scripts and Makefile work on Windows too
+* text=auto eol=lf
+*.jar binary
+*.png binary
