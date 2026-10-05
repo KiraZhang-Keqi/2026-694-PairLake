@@ -14,10 +14,10 @@ x-airflow-common: &airflow-common
     MINIO_ENDPOINT: http://minio:9000
     PYTHONPATH: /opt/airflow
   volumes:
-    - ./dags:/opt/airflow/dags
-    - ./spark_jobs:/opt/airflow/spark_jobs
-    - ./ingestion:/opt/airflow/ingestion
-    - ./dq:/opt/airflow/dq
+    - ../dags:/opt/airflow/dags
+    - ../spark_jobs:/opt/airflow/spark_jobs
+    - ../ingestion:/opt/airflow/ingestion
+    - ../dq:/opt/airflow/dq
     - ./scripts:/opt/airflow/scripts
 
 services:

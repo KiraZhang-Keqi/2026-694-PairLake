@@ -14,7 +14,7 @@ Goal: every teammate runs the same stack with one command.
 ```bash
 gh repo clone KiraZhang-Keqi/2026-694-PairLake
 cd 2026-694-PairLake
-cp .env.example .env
+cp infra/.env.example infra/.env
 ```
 
 ## 3. Start everything
@@ -27,8 +27,8 @@ Later runs take seconds.
 ## 4. Check it works
 | What | How | Expected |
 |---|---|---|
-| MinIO console | http://localhost:9001 (login from `.env`) | bucket `lake` exists |
-| PostgreSQL | `docker compose exec postgres psql -U pairlake pairlake` | `pairlake=#` prompt (`\q` to quit) |
+| MinIO console | http://localhost:9001 (login from `infra/.env`) | bucket `lake` exists |
+| PostgreSQL | `docker compose -f infra/docker-compose.yml exec postgres psql -U pairlake pairlake` | `pairlake=#` prompt (`\q` to quit) |
 | Airflow UI | http://localhost:8080 (admin / admin) | UI loads, DAG `healthcheck` listed |
 | Spark ↔ MinIO | `make smoke` | `SPARK S3A SMOKE TEST: OK` |
 | Everything | `make check` | 4 × OK |
@@ -44,13 +44,13 @@ Later runs take seconds.
 
 ## 6. Troubleshooting
 - **Port already in use (5432 / 8080 / 9000 / 9001)**: another program uses it.
-  Stop it (e.g. a local Postgres) or change the left-hand port in `docker-compose.yml`.
+  Stop it (e.g. a local Postgres) or change the left-hand port in `infra/docker-compose.yml`.
 - **`minio/minio` pull denied**: those images were removed from Docker Hub.
-  We use `pgsty/minio` (set in `.env`). Make sure your `.env` is up to date with `.env.example`.
-- **Bucket `lake` missing / Airflow DB missing after changing `.env`**: init only runs on
+  We use `pgsty/minio` (set in `infra/.env`). Make sure your `infra/.env` is up to date with `infra/.env.example`.
+- **Bucket `lake` missing / Airflow DB missing after changing `infra/.env`**: init only runs on
   empty volumes. Run `make reset` then `make up`.
 - **Scheduler killed / Spark out of memory**: raise Docker Desktop RAM, or lower
-  `SPARK_DRIVER_MEMORY` in `.env`.
+  `SPARK_DRIVER_MEMORY` in `infra/.env`.
 - **Apple Silicon (M1/M2/M3)**: all images are multi-arch; nothing extra needed.
 - **Windows line endings**: `.gitattributes` forces LF. If you cloned before it existed,
   run `git rm --cached -r . && git reset --hard`.

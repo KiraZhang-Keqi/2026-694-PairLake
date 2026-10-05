@@ -8,7 +8,6 @@ PySpark · DuckDB · Streamlit
 
 ## Quick start
 ```bash
-cp .env.example .env
 make up        # first run builds the Airflow image (~10 min)
 make check     # should print 4 x OK
 ```
@@ -25,7 +24,6 @@ Full instructions: [docs/setup.md](docs/setup.md)
 | `dashboard/` | Streamlit app |
 | `experiments/` | Benchmark and design experiments |
 | `docs/contracts/` | Schema contract at every layer handoff |
-| `scripts/` | Health check and smoke tests |
-| `docker/` | Dockerfiles and DB init scripts |
+| `infra/` | docker-compose, Dockerfiles, `.env.example`, health check scripts |
 
 Workflow rules: [CONTRIBUTING.md](CONTRIBUTING.md)
