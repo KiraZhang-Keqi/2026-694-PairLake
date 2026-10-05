@@ -1,0 +1,59 @@
+# Environment setup
+
+Goal: every teammate runs the same stack with one command.
+
+## 1. Prerequisites
+- **Docker Desktop** (Mac, Windows, or Linux)
+- In Docker Desktop → Settings → Resources, give Docker **at least 8 GB RAM**
+- **git** and **GitHub CLI** (`gh`)
+- **make**
+  - Mac: run `xcode-select --install` if `make` is missing
+  - Windows: use WSL2 (Ubuntu) and run everything inside it
+
+## 2. Get the code
+```bash
+gh repo clone KiraZhang-Keqi/2026-694-PairLake
+cd 2026-694-PairLake
+cp .env.example .env
+```
+
+## 3. Start everything
+```bash
+make up
+```
+The first run builds the Airflow + Spark image and takes ~10 minutes.
+Later runs take seconds.
+
+## 4. Check it works
+| What | How | Expected |
+|---|---|---|
+| MinIO console | http://localhost:9001 (login from `.env`) | bucket `lake` exists |
+| PostgreSQL | `docker compose exec postgres psql -U pairlake pairlake` | `pairlake=#` prompt (`\q` to quit) |
+| Airflow UI | http://localhost:8080 (admin / admin) | UI loads, DAG `healthcheck` listed |
+| Spark ↔ MinIO | `make smoke` | `SPARK S3A SMOKE TEST: OK` |
+| Everything | `make check` | 4 × OK |
+
+## 5. Daily commands
+| Command | What it does |
+|---|---|
+| `make up` | start (and rebuild if the Dockerfile changed) |
+| `make down` | stop, keep data |
+| `make reset` | stop **and delete all data** (Postgres + MinIO) |
+| `make logs` | follow logs |
+| `make check` | run the health check |
+
+## 6. Troubleshooting
+- **Port already in use (5432 / 8080 / 9000 / 9001)**: another program uses it.
+  Stop it (e.g. a local Postgres) or change the left-hand port in `docker-compose.yml`.
+- **`minio/minio` pull denied**: those images were removed from Docker Hub.
+  We use `pgsty/minio` (set in `.env`). Make sure your `.env` is up to date with `.env.example`.
+- **Bucket `lake` missing / Airflow DB missing after changing `.env`**: init only runs on
+  empty volumes. Run `make reset` then `make up`.
+- **Scheduler killed / Spark out of memory**: raise Docker Desktop RAM, or lower
+  `SPARK_DRIVER_MEMORY` in `.env`.
+- **Apple Silicon (M1/M2/M3)**: all images are multi-arch; nothing extra needed.
+- **Windows line endings**: `.gitattributes` forces LF. If you cloned before it existed,
+  run `git rm --cached -r . && git reset --hard`.
+
+## 7. Report your result
+Comment on issue #16 with your OS, chip (Intel / Apple Silicon), and whether `make check` printed 4 × OK.
