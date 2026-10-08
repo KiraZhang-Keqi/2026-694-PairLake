@@ -1,273 +1,309 @@
 # PairLake
 
-**A daily pairs-trading data lake** — course project 2026-694
+**A data platform that shows how bad market data leads to bad trading conclusions — and catches it automatically.** Course project 2026-694.
 
-> A plain-language map of the project backlog: what each part does, how data flows, and who owns what.
-> Sub-issue titles come from the project board. Owners (A–D) and phase order are a **proposal** for the team to confirm.
+> Plain-language map of the project: what the platform does, how data flows, which scenarios prove its value, and who owns what.
+> The board tables at the bottom are generated from `pairlake_issues.py` — change the spec there, then run `python3 pairlake_issues.py --map`.
 
 ## In one sentence
 
-Every day, pull daily stock prices → land them in **MinIO** and clean them with **Spark** (Raw → Staging) → model them in a **DuckDB** star schema → find pairs of stocks that move together, generate signals and backtest them → show everything in a **Streamlit** app. **Airflow** runs it daily, **PostgreSQL** logs every run and data-quality result, and **Docker** makes it one command to start.
+Every day, pull stock prices from two free sources → land them in **MinIO** → clean them with **Spark** under several **data variants** (raw vs. split-adjusted, with vs. without gap handling, survivors-only vs. point-in-time, yfinance vs. Stooq) → screen and backtest pairs on every variant → record **which data issues changed which conclusions** in **PostgreSQL** → show it in a **Streamlit** app. **Airflow** runs it, **DuckDB** serves it, **Docker** makes it one command.
 
-**Pairs trading in 30 seconds:** two stocks that usually move together have a price spread that swings around its average. When the spread's z-score goes beyond ±2, bet it comes back: buy the cheap one, sell the expensive one, close near 0.
+## Why this is more than a notebook
 
-| Epics | Sub-issues | People | Done |
-|---|---|---|---|
-| 11 | 51 | 4 | 0% |
+A notebook gives you one backtest on one version of the data. PairLake answers the questions a notebook can't:
+
+- **What was wrong with the data?** Every check, its severity, and the action taken (block / quarantine / fix / warn) is logged.
+- **Which conclusions did it touch?** `meta.dq_issue_impact` links each data issue to the pairs it affected.
+- **Would the answer change if the data were cleaner, or came from elsewhere?** Every result is stored per data variant, so before/after is a query, not a re-run.
+- **Is it repeatable?** Faults can be injected on purpose (`dq/inject.py`) and the pipeline's response is visible in one DAG run.
+
+Price charts and returns are supporting views only. The headline is the scenarios below.
+
+## Platform-value scenarios
+
+Every scenario follows the same arc: **bad data → detection → automatic handling → changed conclusion**, shown before/after.
+
+| Scenario | Data problem | What the platform does | Before/after shown | Owner |
+|---|---|---|---|---|
+| Notebook prototype | All of the below, quickly | Finds workflow problems before contracts are frozen | Raw vs. adjusted for a handful of pairs | All |
+| Stock split | NVDA 10:1 (2024-06-10) shows a fake −90% day | `price_jump` check → match to split table → auto-adjust; unexplained jumps quarantined | Unadjusted vs. adjusted variant | B |
+| Source disagreement | yfinance and Stooq differ on days and prices | Cross-source reconciliation check | yfinance vs. Stooq variant | B |
+| Missing days / corrupted data | Dropped trading days, a ×100 price, a corrupt file | Calendar gap check, schema check, quarantine, DAG routing by severity | Checks off vs. checks on vs. clean baseline | A |
+| Ticker change | FB → META splits one company into two short histories | SCD2 `dim_security` stitches one continuous security | Mapping off vs. on | C |
+| Survivorship bias | Delisted stocks missing from today's ticker list | Point-in-time universe incl. delisted tickers | Survivors-only vs. point-in-time | D |
+| **Headline** | A pair that looks profitable on raw data | All of the above, applied one fix at a time | Raw verdict → final verdict, with the responsible check at each step | D |
 
 ## Architecture
 
-**Data path** (left to right):
-
 ```mermaid
 flowchart LR
-  SRC["<b>SOURCE</b><br/>Market data vendor"]
-  RAW["<b>RAW · Bronze</b><br/>MinIO<br/>stored as received"]
-  STG["<b>STAGING · Silver</b><br/>Spark cleaning<br/>split-adjusted"]
-  WH["<b>WAREHOUSE</b><br/>DuckDB<br/>star schema"]
-  GOLD["<b>CURATED · Gold</b><br/>Pairs & signals<br/>backtest"]
-  APP["<b>APP</b><br/>Streamlit"]
-  SRC --> RAW --> STG --> WH --> GOLD --> APP
+  SRC["<b>SOURCES</b><br/>yfinance · Stooq · SEC<br/>splits · delisted"]
+  RAW["<b>RAW · Bronze</b><br/>MinIO<br/>as received, per source"]
+  STG["<b>STAGING · Silver</b><br/>Spark cleaning<br/>one output per variant"]
+  GOLD["<b>CURATED · Gold</b><br/>pair funnel · signals<br/>backtest per variant"]
+  WH["<b>WAREHOUSE</b><br/>DuckDB star schema<br/>dim_variant"]
+  APP["<b>APP</b><br/>issue inspector · audit trail<br/>before/after compare"]
+  Q["<b>QUARANTINE</b><br/>MinIO<br/>rows removed + reason"]
+  META["<b>META · PostgreSQL</b><br/>runs · checks · actions<br/>issue → pair impact"]
+  SRC --> RAW --> STG --> GOLD --> WH --> APP
+  RAW -. failed rows .-> Q
+  STG -. failed rows .-> Q
+  RAW -. checks .-> META
+  STG -. checks .-> META
+  GOLD -. impact .-> META
+  META --> APP
 
   classDef src fill:#DCE8F2,stroke:#1F5F8B,stroke-width:2px,color:#1B2230
   classDef br fill:#F3E5DA,stroke:#A5673A,stroke-width:2px,color:#1B2230
   classDef si fill:#E4E8ED,stroke:#6E7A89,stroke-width:2px,color:#1B2230
   classDef wh fill:#DDEBE3,stroke:#3F6E5A,stroke-width:2px,color:#1B2230
   classDef go fill:#F4ECD3,stroke:#A9821C,stroke-width:2px,color:#1B2230
+  classDef bad fill:#F6DCDC,stroke:#A33A3A,stroke-width:2px,color:#1B2230
   class SRC,APP src
   class RAW br
   class STG si
-  class WH wh
+  class WH,META wh
   class GOLD go
+  class Q bad
   linkStyle default stroke:#8B95A5,stroke-width:2px
 ```
 
-| Layer | What it does | Sub-issues |
+### Data variants
+
+A variant = **source × cleaning profile × universe mode**, defined in `config/variants.yml` and registered in `meta.data_variants`. Every staging, curated and warehouse table carries `variant_id`.
+
+| Variant (example) | Source | Split adjust | Gap policy | Ticker mapping | Universe |
+|---|---|---|---|---|---|
+| `yf_raw_survivors` | yfinance | off | none | off | survivors only |
+| `yf_splitadj_survivors` | yfinance | on | none | off | survivors only |
+| `yf_clean_survivors` | yfinance | on | chosen policy | on | survivors only |
+| `yf_clean_pit` | yfinance | on | chosen policy | on | point-in-time incl. delisted |
+| `stooq_clean_survivors` | Stooq | on | chosen policy | on | survivors only |
+
+### Data-quality checks: severity and action
+
+| Action | Meaning | Example |
 |---|---|---|
-| **Source** | Market data vendor: daily prices, tickers (incl. delisted), splits & dividends | [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) [#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) [#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) [#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) |
-| **Raw · Bronze** | Stores source data exactly as received in MinIO | [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) |
-| **Staging · Silver** | Spark: types, dedup, split adjustment, daily returns | [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) |
-| **Warehouse** | DuckDB star schema: `fact_daily_price`, `dim_security` (SCD2) | [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) |
-| **Curated · Gold** | Pairs, cointegration, rolling z-score, signals, backtest | [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39)–[#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) |
-| **App** | Streamlit: pair explorer, data-quality monitor | [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) [#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) [#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) |
-
-**Runs across every layer**
-
-| Component | Role | Epic |
-|---|---|---|
-| **Airflow daily DAG** | The conductor: runs each step in order every day, retries, backfills past dates | [#7](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/7) |
-| **Metadata & data quality (PostgreSQL)** | The inspector: logs every run, blocks bad data between layers | [#4](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/4) |
-
-**Foundation & outputs**
-
-| Component | Role | Epic |
-|---|---|---|
-| **Docker environment** | One command starts everything | [#1](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/1) |
-| **Layer contracts** | Fixed schemas so four people can work in parallel | [#2](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/2) |
-| **Benchmarks** | 8 experiments on storage, Spark and SQL | [#10](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/10) |
-| **Delivery** | Lineage diagram, README, report, demo | [#11](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/11) |
+| `block` | Stop downstream tasks | Schema mismatch, corrupt file |
+| `quarantine` | Move failed rows to `s3://lake/quarantine/`, continue | Non-positive price, unexplained ×100 jump |
+| `fix` | Apply a known correction, log it | Split matched to the split table |
+| `warn` | Log only | Small cross-source price difference |
 
 ### Three stores, three jobs
 
-| Store | Type | Holds | Issues |
+| Store | Type | Holds |
+|---|---|---|
+| **MinIO** | S3-compatible object store | Raw, staging, curated and quarantine Parquet; Spark reads/writes via S3A |
+| **PostgreSQL** | Row-store database | Run log, DQ results with actions, variant registry, issue → pair impact, Airflow metadata; row-store side of benchmarks |
+| **DuckDB** | Embedded column-store warehouse | Star schema incl. `dim_variant`, pair funnel/signals/backtests, dashboard summary tables |
+
+## What the DAG does
+
+| # | Step | What happens |
+|---|---|---|
+| 1 | **Trigger** | Daily after market close; `pairlake_variants` DAG fans out one run per variant on demand |
+| 2 | **Extract** | Prices from both sources land in MinIO raw |
+| 3 | **Check raw** | Schema, nulls, price range, calendar gaps → action by severity, logged to PostgreSQL |
+| 4 | **Clean** | Spark: types, dedup, quarantine, split adjustment and returns per variant |
+| 5 | **Check staging** | Price-jump, gap and cross-source checks |
+| 6 | **Load** | Idempotent load into DuckDB; SCD2 for securities |
+| 7 | **Pairs** | Screening (weekly), signals + backtest (daily), pair funnel with reject reasons |
+| 8 | **Impact** | Link every DQ issue to affected pairs and verdict changes |
+| 9 | **Publish** | Load curated tables, refresh dashboard summary tables |
+
+## Dashboard pages
+
+| Page | Question it answers | Owner |
+|---|---|---|
+| Pipeline run & issue inspector | What went wrong in the data, where was it caught, what did the pipeline do? | A |
+| Pair audit trail | Why was this pair accepted or rejected, and which data issues touched it? | D |
+| Before/after comparison | How do conclusions change between two data variants? (one preset per scenario) | D |
+
+## Benchmarks (kept, secondary)
+
+Row vs. column store, partition pruning, Spark skew (P1); PostgreSQL indexes, broadcast vs. shuffle join, DuckDB vs. Spark window functions (P2). They cover the storage/performance side of the course and go after the scenarios in the report and presentation.
+
+## Hand-offs
+
+- **All → C:** prototype findings (#66) feed the contracts before they are frozen.
+- **C → B:** raw + staging contracts and the variant registry → B writes one staging output per variant.
+- **C → D:** curated + warehouse contracts → D builds pair logic on mock data before real data arrives.
+- **B → C:** split-adjusted staging data → C loads `fact_daily_price`.
+- **D → C:** pair funnel → C builds the issue → pair impact table.
+- **A → A/D:** DAG v1 → DAG v2 with pairs, impact and the variants DAG.
+- **C → A, D:** meta tables + impact → issue inspector, audit trail and comparison pages.
+- **A, B, C, D → D:** every scenario result → headline scenario and the demo.
+
+<!-- BOARD:START -->
+<!-- generated by `python3 pairlake_issues.py --map` — edit the spec, not this block -->
+
+## Owners
+
+| Owner | Role | Sub-issues | Count |
 |---|---|---|---|
-| **MinIO** | S3-compatible object store | Raw and Staging Parquet files; Spark reads/writes via S3A | [#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) [#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) |
-| **PostgreSQL** | Row-store database | Run logs, data-quality results, Airflow metadata; row-store side of benchmarks | [#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) [#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) |
-| **DuckDB** | Embedded column-store warehouse | Star schema, pair stats/signals/backtests, dashboard summary tables | [#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) [#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) |
+| **A** | Platform & orchestration — Docker, Airflow, failure handling, run/issue inspector | [#12](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/12) [#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) [#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) [#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) [#16](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/16) [#17](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/17) [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) [#36](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/36) [#38](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/38) [#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) [#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) [#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) [#58](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/58) [#74](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/74) [#60](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/60) | 15 |
+| **B** | Ingestion & Spark — sources, raw, staging, split/gap detection | [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) [#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) [#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) [#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) [#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50) [#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52) [#54](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/54) [#55](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/55) [#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) [#72](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/72) [#73](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/73) | 15 |
+| **C** | Contracts, metadata & warehouse — contracts, variants, DQ framework, impact, DuckDB | [#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) [#20](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/20) [#21](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/21) [#22](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/22) [#23](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/23) [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) [#67](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/67) [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) [#69](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/69) [#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) [#75](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/75) | 15 |
+| **D** | Pairs, scenarios & app — pair logic, variant runs, comparison + audit pages | [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39) [#40](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/40) [#41](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/41) [#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) [#43](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/43) [#68](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/68) [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) [#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) [#70](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/70) [#53](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/53) [#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) [#76](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/76) [#59](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/59) | 13 |
+| **all** | Whole team | [#66](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/66) [#71](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/71) [#61](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/61) [#62](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/62) | 4 |
 
-## What the daily DAG does
+## Timeline by owner
 
-DAG v1 covers steps 1–5; DAG v2 adds 6–7. A failed quality check stops everything downstream.
-
-| # | Step | What happens | Issues |
-|---|---|---|---|
-| 1 | **Trigger** | Scheduled run after market close | [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) |
-| 2 | **Extract** | Daily prices land in MinIO Raw | [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) |
-| 3 | **Check** | DQ checks + calendar gaps, logged to PostgreSQL | [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) [#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) |
-| 4 | **Clean** | Spark: types, dedup, split adjustment, returns | [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) |
-| 5 | **Load** | Idempotent load into DuckDB; SCD2 for securities | [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) |
-| 6 | **Signals** | Rolling z-score and entry/exit signals | [#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) [#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) |
-| 7 | **Publish** | Write results back, refresh dashboard tables | [#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) |
-
-## Team of 4 — who does what
-
-Each person owns one stretch of the pipeline end to end, plus the benchmarks that test that stretch. The final report and presentation are shared.
-
-| Person | Role | Scope | Sub-issues |
-|---|---|---|---|
-| **A** | Platform & orchestration | Makes the whole stack run on everyone's laptop and runs it every day: Docker, Airflow DAG, failure handling, README demo. | 12 |
-| **B** | Ingestion & Spark | Gets prices, security master and corporate actions into MinIO, cleans them with Spark, and owns the calendar, gap and split checks. | 12 |
-| **C** | Contracts, metadata & warehouse | Writes the layer contracts everyone codes against, builds the PostgreSQL metadata and DQ framework, and models the DuckDB star schema. | 13 |
-| **D** | Pairs strategy & dashboard | Turns clean prices into pairs, signals and backtests, extends the DAG with those tasks, and builds the Streamlit app. | 12 |
-| **All** | Delivery | Final report + presentation | 2 |
-
-### Hand-offs
-
-- **A → All:** #16 bootstrap and #17 connectivity check done → everyone codes against the same stack.
-- **C → B:** #20 Raw and #21 Staging contracts → B knows which columns and partitions to write.
-- **C → D:** #22 Curated and #23 warehouse contracts → D builds pair logic on mock data before real data arrives.
-- **B → C:** #30 split-adjusted Staging data → C loads it into fact_daily_price (#33).
-- **A → D:** #35 DAG v1 → D extends it into DAG v2 with pair and signal tasks (#45).
-- **C → D:** #24/#25 metadata and DQ tables → D's data-quality monitoring page (#48).
-
-## Timeline by person
-
-| | 0 · Foundation | 1 · Data in (dev universe) | 2 · Warehouse + DAG v1 | 3 · Strategy + app (DAG v2) | 4 · Full universe + benchmarks | 5 · Delivery |
+| | Phase 1: Foundation & Prototype | Phase 2: Raw & Staging | Phase 3: End-to-End Pipeline | Phase 4: Pairs, Variants & Signals | Phase 5: Scenarios & Benchmarks | Phase 6: Delivery |
 |---|---|---|---|---|---|---|
-| **A** · Platform & orchestration | [#12](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/12) Repo structure and PR conventions<br>[#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) docker-compose base (PostgreSQL + MinIO)<br>[#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) Airflow + PySpark image with MinIO (S3A) access<br>[#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) DuckDB volume + Streamlit service<br>[#16](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/16) Teammate environment bootstrap<br>[#17](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/17) Verify end-to-end connectivity |  | [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) Daily DAG v1 (extract → clean → load)<br>[#36](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/36) Idempotency + backfill test<br>[#38](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/38) Failure handling tests |  | [#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) PostgreSQL indexes with EXPLAIN ANALYZE<br>[#58](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/58) Resource config per experiment | [#60](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/60) README + one-command demo |
-| **B** · Ingestion & Spark |  | [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) Daily price ingestion to MinIO<br>[#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) Security master (tickers, sectors, delisted)<br>[#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) Splits and dividends<br>[#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) Cleaning job (types + dedup)<br>[#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) Split adjustment + daily returns<br>[#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) Trading calendar + gap checks |  |  | [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) Full-universe historical backfill<br>[#54](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/54) Split detection report<br>[#55](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/55) Gap distribution + fill policy<br>[#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50) Partition pruning + sort-based skipping<br>[#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52) Spark data skew (salting / repartition)<br>[#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) Broadcast vs. shuffle join |  |
-| **C** · Contracts, metadata & warehouse | [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) Data source survey<br>[#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) Development vs. full universe<br>[#20](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/20) Raw layer contract<br>[#21](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/21) Staging layer contract<br>[#22](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/22) Curated layer contract<br>[#23](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/23) Warehouse contract (star schema)<br>[#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) PostgreSQL meta schema + logging helper | [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) DQ check framework v1 | [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) DuckDB DDL<br>[#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) Idempotent load of fact_daily_price<br>[#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) SCD Type 2 for dim_security |  | [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) Row store vs. column store | [#59](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/59) Data lineage diagram |
-| **D** · Pairs strategy & dashboard |  |  | [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39) Pair generation + correlation filter<br>[#40](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/40) Cointegration test (Engle-Granger)<br>[#41](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/41) Pair-count funnel | [#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) Rolling z-score + signals<br>[#43](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/43) Backtest with parameter grid<br>[#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) Load pair stats, signals, backtest<br>[#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) DAG v2 with pair + signal tasks<br>[#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) Summary tables refreshed by DAG<br>[#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) Pair explorer page<br>[#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) Data-quality monitoring page | [#53](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/53) Survivorship bias<br>[#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) Rolling stats — DuckDB SQL vs. Spark |  |
-| **All** |  |  |  |  |  | [#61](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/61) Final report<br>[#62](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/62) Presentation + demo rehearsal |
+| **A** | [#12](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/12) Repo structure and PR conventions `P0`<br>[#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) docker-compose base (PostgreSQL + MinIO) `P0`<br>[#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) Airflow + PySpark image with MinIO (S3A) access `P0`<br>[#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) DuckDB volume + Streamlit service `P1`<br>[#16](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/16) Teammate environment bootstrap `P0`<br>[#17](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/17) Verify end-to-end connectivity `P0` |  | [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) Daily DAG v1 (extract → clean → load) `P0`<br>[#36](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/36) Idempotency + backfill test `P0` | [#38](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/38) Failure handling + silent bad-data tests `P1`<br>[#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) DAG v2 with pair, impact + variant tasks `P0` | [#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) Pipeline run & issue inspector page `P0`<br>[#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) PostgreSQL indexes with EXPLAIN ANALYZE `P2`<br>[#58](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/58) Resource config per experiment `P1`<br>[#74](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/74) Missing days and corrupted data → pipeline response `P0` | [#60](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/60) README + one-command demo `P0` |
+| **B** | [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) Data source survey `P0` | [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) Daily price ingestion to MinIO (two sources) `P0`<br>[#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) Security master (tickers, sectors, delisted) `P0`<br>[#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) Splits and dividends `P0`<br>[#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) Cleaning job (types + dedup + quarantine) `P0`<br>[#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) Split adjustment + daily returns (per variant) `P0`<br>[#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) Trading calendar + gap checks `P0` | [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) Full-universe historical backfill `P0` |  | [#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50) Partition pruning + sort-based skipping `P1`<br>[#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52) Spark data skew (salting / repartition) `P1`<br>[#54](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/54) Split detection report `P1`<br>[#55](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/55) Gap distribution + fill policy `P1`<br>[#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) Broadcast vs. shuffle join `P2`<br>[#72](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/72) Stock split — unadjusted vs. adjusted prices `P0`<br>[#73](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/73) Data source disagreement (yfinance vs. Stooq) `P0` |  |
+| **C** | [#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) Development vs. full universe `P0`<br>[#20](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/20) Raw layer contract `P0`<br>[#21](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/21) Staging layer contract `P0`<br>[#22](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/22) Curated layer contract `P0`<br>[#23](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/23) Warehouse contract (star schema) `P0` | [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) PostgreSQL meta schema + logging helper `P0`<br>[#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) DQ check framework v1 (severity + automatic action) `P0`<br>[#67](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/67) Data variant registry + variant config `P0`<br>[#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) DuckDB DDL `P0` | [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) Idempotent load of fact_daily_price `P0`<br>[#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) SCD Type 2 for dim_security + ticker continuity `P1` | [#69](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/69) Issue → affected pairs impact table `P0`<br>[#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) Load pair stats, funnel, signals, backtest `P0` | [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) Row store vs. column store `P1`<br>[#75](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/75) Ticker change (FB → META) `P0` |  |
+| **D** |  |  |  | [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39) Pair generation + correlation filter `P0`<br>[#40](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/40) Cointegration test (Engle-Granger) `P0`<br>[#41](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/41) Pair-count funnel per variant `P1`<br>[#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) Rolling z-score + signals `P0`<br>[#43](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/43) Backtest with parameter grid `P0`<br>[#68](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/68) Run screening + backtest for every data variant `P0`<br>[#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) Summary tables refreshed by DAG `P0`<br>[#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) Pair audit trail page `P0` | [#70](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/70) Before/after variant comparison page `P0`<br>[#53](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/53) Survivorship bias (survivors-only vs. point-in-time universe) `P0`<br>[#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) Rolling stats — DuckDB SQL vs. Spark `P2`<br>[#76](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/76) Pair that looks profitable before cleaning but fails after `P0` | [#59](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/59) Pipeline + decision-flow diagram `P0` |
+| **all** | [#66](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/66) Notebook prototype — one pair, before vs. after cleaning `P0` | [#71](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/71) Demo storyline + visual plan `P0` |  |  |  | [#61](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/61) Final report `P0`<br>[#62](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/62) Presentation + demo rehearsal `P0` |
 
-D prototypes the pair logic on the small dev universe (phase 2) while the warehouse is still being built.
+## Epics
 
-## The 11 epics
+### [#1](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/1) Infra: Local Docker environment `P0`
 
-### [#1](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/1) Infra: Local Docker environment
+One docker-compose stack (PostgreSQL, MinIO, Airflow, PySpark, DuckDB, Streamlit) that runs identically on all four laptops. Zero cost, no cloud accounts.
 
-One command brings up the whole stack on any teammate's laptop, so everyone runs the same versions.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#12](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/12) | Infra: Repo structure and PR conventions | A | P0 |
+| [#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) | Infra: docker-compose base (PostgreSQL + MinIO) | A | P0 |
+| [#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) | Infra: Airflow + PySpark image with MinIO (S3A) access | A | P0 |
+| [#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) | Infra: DuckDB volume + Streamlit service | A | P1 |
+| [#16](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/16) | Infra: Teammate environment bootstrap | A | P0 |
+| [#17](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/17) | Infra: Verify end-to-end connectivity | A | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#12](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/12) | Repo structure and PR conventions | A |
-| [#13](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/13) | docker-compose base (PostgreSQL + MinIO) | A |
-| [#14](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/14) | Airflow + PySpark image with MinIO (S3A) access | A |
-| [#15](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/15) | DuckDB volume + Streamlit service | A |
-| [#16](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/16) | Teammate environment bootstrap | A |
-| [#17](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/17) | Verify end-to-end connectivity | A |
+### [#2](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/2) Docs: Data sources & layer contracts `P0`
 
-### [#2](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/2) Docs: Data sources & layer contracts
+Choose data sources and freeze the schema at every handoff (raw → staging → curated → warehouse) in `docs/contracts/`. Every layer carries `variant_id` and `run_id` so any result can be compared across data variants.
 
-Picks the data vendor and ticker universe, and fixes the schema of every layer. This is the interface that lets four people work in parallel.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) | Docs: Data source survey | B | P0 |
+| [#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) | Docs: Development vs. full universe | C | P0 |
+| [#20](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/20) | Docs: Raw layer contract | C | P0 |
+| [#21](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/21) | Docs: Staging layer contract | C | P0 |
+| [#22](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/22) | Docs: Curated layer contract | C | P0 |
+| [#23](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/23) | Docs: Warehouse contract (star schema) | C | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18) | Data source survey | C |
-| [#19](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/19) | Development vs. full universe | C |
-| [#20](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/20) | Raw layer contract | C |
-| [#21](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/21) | Staging layer contract | C |
-| [#22](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/22) | Curated layer contract | C |
-| [#23](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/23) | Warehouse contract (star schema) | C |
+### [#3](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/3) Ingest: Raw layer (Bronze) `P0`
 
-### [#3](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/3) Ingest: Raw layer (Bronze)
+Pull prices (two sources), securities incl. delisted, and corporate actions from free sources into MinIO `s3://lake/raw/`, unchanged, partitioned by source and date.
 
-Stores source data exactly as received: daily prices, the security master (including delisted names) and splits/dividends. Anything downstream can be rebuilt from here.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) | Ingest: Daily price ingestion to MinIO (two sources) | B | P0 |
+| [#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) | Ingest: Security master (tickers, sectors, delisted) | B | P0 |
+| [#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) | Ingest: Splits and dividends | B | P0 |
+| [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) | Ingest: Full-universe historical backfill | B | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#26](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/26) | Daily price ingestion to MinIO | B |
-| [#27](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/27) | Security master (tickers, sectors, delisted) | B |
-| [#28](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/28) | Splits and dividends | B |
-| [#37](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/37) | Full-universe historical backfill | B |
+### [#4](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/4) Quality: Metadata, data-quality framework & impact tracking `P0`
 
-### [#4](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/4) Quality: Metadata & data-quality framework
+PostgreSQL `meta` schema plus a reusable check framework used by every layer. Each check has a severity and an automatic action (block / quarantine / fix / warn), and every detected issue is linked to the pairs it affects.
 
-Logs every run to PostgreSQL and checks the data after each step: schema, trading-calendar gaps, suspicious splits. Bad data is stopped before it spreads.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) | Quality: PostgreSQL meta schema + logging helper | C | P0 |
+| [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) | Quality: DQ check framework v1 (severity + automatic action) | C | P0 |
+| [#67](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/67) | Quality: Data variant registry + variant config | C | P0 |
+| [#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) | Quality: Trading calendar + gap checks | B | P0 |
+| [#69](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/69) | Quality: Issue → affected pairs impact table | C | P0 |
+| [#54](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/54) | Quality: Split detection report | B | P1 |
+| [#55](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/55) | Quality: Gap distribution + fill policy | B | P1 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#24](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/24) | PostgreSQL meta schema + logging helper | C |
-| [#25](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/25) | DQ check framework v1 | C |
-| [#31](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/31) | Trading calendar + gap checks | B |
-| [#54](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/54) | Split detection report | B |
-| [#55](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/55) | Gap distribution + fill policy | B |
+### [#5](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/5) Spark: Staging layer (Silver) `P0`
 
-### [#5](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/5) Spark: Staging layer (Silver)
+Typed, deduplicated, split-adjusted prices with daily returns in `s3://lake/processed/`, written once per data variant.
 
-Spark turns raw files into clean, typed, de-duplicated, split-adjusted prices with daily returns.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) | Spark: Cleaning job (types + dedup + quarantine) | B | P0 |
+| [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) | Spark: Split adjustment + daily returns (per variant) | B | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#29](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/29) | Cleaning job (types + dedup) | B |
-| [#30](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/30) | Split adjustment + daily returns | B |
+### [#6](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/6) Warehouse: DuckDB star schema `P0`
 
-### [#6](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/6) Warehouse: DuckDB star schema
+Star schema in DuckDB loaded idempotently from curated Parquet, with `dim_variant` so every fact can be sliced by data variant.
 
-Fact and dimension tables that the strategy and dashboard query. Loads are idempotent, and security history is kept with SCD Type 2.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) | Warehouse: DuckDB DDL | C | P0 |
+| [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) | Warehouse: Idempotent load of fact_daily_price | C | P0 |
+| [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) | Warehouse: SCD Type 2 for dim_security + ticker continuity | C | P1 |
+| [#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) | Warehouse: Load pair stats, funnel, signals, backtest | C | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#32](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/32) | DuckDB DDL | C |
-| [#33](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/33) | Idempotent load of fact_daily_price | C |
-| [#34](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/34) | SCD Type 2 for dim_security | C |
-| [#44](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/44) | Load pair stats, signals, backtest | D |
+### [#7](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/7) Orchestration: Airflow daily DAG `P0`
 
-### [#7](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/7) Orchestration: Airflow daily DAG
+One daily DAG that runs every stage, routes DQ results by severity, logs row counts, retries failures, supports backfill, and can re-run the pipeline for a chosen data variant.
 
-Chains every step into one scheduled job, then proves it can be re-run, backfilled and can fail safely.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) | Orchestration: Daily DAG v1 (extract → clean → load) | A | P0 |
+| [#36](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/36) | Orchestration: Idempotency + backfill test | A | P0 |
+| [#38](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/38) | Orchestration: Failure handling + silent bad-data tests | A | P1 |
+| [#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) | Orchestration: DAG v2 with pair, impact + variant tasks | A | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#35](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/35) | Daily DAG v1 (extract → clean → load) | A |
-| [#36](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/36) | Idempotency + backfill test | A |
-| [#38](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/38) | Failure handling tests | A |
-| [#45](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/45) | DAG v2 with pair + signal tasks | D |
+### [#8](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/8) Pairs: Screening, signals & backtest (Gold) `P0`
 
-### [#8](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/8) Pairs: Screening, signals & backtest (Gold)
+Screen same-sector pairs, test cointegration, generate z-score signals and backtest them in PySpark — once per data variant, recording why each pair was accepted or rejected.
 
-Generate candidate pairs, keep the cointegrated ones, compute rolling z-scores and signals, and backtest across a parameter grid.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39) | Pairs: Pair generation + correlation filter | D | P0 |
+| [#40](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/40) | Pairs: Cointegration test (Engle-Granger) | D | P0 |
+| [#41](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/41) | Pairs: Pair-count funnel per variant | D | P1 |
+| [#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) | Pairs: Rolling z-score + signals | D | P0 |
+| [#43](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/43) | Pairs: Backtest with parameter grid | D | P0 |
+| [#68](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/68) | Pairs: Run screening + backtest for every data variant | D | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#39](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/39) | Pair generation + correlation filter | D |
-| [#40](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/40) | Cointegration test (Engle-Granger) | D |
-| [#41](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/41) | Pair-count funnel | D |
-| [#42](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/42) | Rolling z-score + signals | D |
-| [#43](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/43) | Backtest with parameter grid | D |
+### [#9](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/9) Dashboard: Platform-value app (issues, audit trail, before/after) `P0`
 
-### [#9](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/9) Dashboard: Streamlit app
+A Streamlit app that shows what a notebook cannot: which data issues the pipeline found, what it did about them, and how each one changed the conclusions. Price/return charts are supporting views only.
 
-A pair explorer and a data-quality monitor, fed by summary tables the DAG refreshes.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) | Dashboard: Summary tables refreshed by DAG | D | P0 |
+| [#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) | Dashboard: Pair audit trail page | D | P0 |
+| [#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) | Dashboard: Pipeline run & issue inspector page | A | P0 |
+| [#70](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/70) | Dashboard: Before/after variant comparison page | D | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#46](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/46) | Summary tables refreshed by DAG | D |
-| [#47](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/47) | Pair explorer page | D |
-| [#48](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/48) | Data-quality monitoring page | D |
+### [#10](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/10) Benchmark: Performance experiments `P1`
 
-### [#10](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/10) Benchmark: Experiments & evidence
+Storage, SQL and Spark performance evidence for the data-management side of the course (A3 table). Kept in scope but secondary to the scenarios.
 
-Eight experiments that justify the design choices with numbers. They are the main evidence in the report.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) | Benchmark: Row store vs. column store | C | P1 |
+| [#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50) | Benchmark: Partition pruning + sort-based skipping | B | P1 |
+| [#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) | Benchmark: PostgreSQL indexes with EXPLAIN ANALYZE | A | P2 |
+| [#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52) | Benchmark: Spark data skew (salting / repartition) | B | P1 |
+| [#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) | Benchmark: Broadcast vs. shuffle join | B | P2 |
+| [#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) | Benchmark: Rolling stats — DuckDB SQL vs. Spark | D | P2 |
+| [#58](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/58) | Benchmark: Resource config per experiment | A | P1 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#49](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/49) | Row store vs. column store | C |
-| [#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50) | Partition pruning + sort-based skipping | B |
-| [#51](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/51) | PostgreSQL indexes with EXPLAIN ANALYZE | A |
-| [#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52) | Spark data skew (salting / repartition) | B |
-| [#53](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/53) | Survivorship bias | D |
-| [#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) | Broadcast vs. shuffle join | B |
-| [#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) | Rolling stats — DuckDB SQL vs. Spark | D |
-| [#58](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/58) | Resource config per experiment | A |
+### [#11](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/11) Delivery: Report, README & demo `P0`
 
-### [#11](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/11) Delivery: Report, README & demo
+Final report, reproducible demo and presentation, built around the scenarios: bad data → detection → handling → changed conclusion.
 
-Lineage diagram, README with a one-command demo, final report, and a rehearsed presentation.
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#59](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/59) | Delivery: Pipeline + decision-flow diagram | D | P0 |
+| [#60](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/60) | Delivery: README + one-command demo | A | P0 |
+| [#61](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/61) | Delivery: Final report | all | P0 |
+| [#62](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/62) | Delivery: Presentation + demo rehearsal | all | P0 |
 
-| Sub-issue | Title | Owner |
-|---|---|---|
-| [#59](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/59) | Data lineage diagram | C |
-| [#60](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/60) | README + one-command demo | A |
-| [#61](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/61) | Final report | All |
-| [#62](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/62) | Presentation + demo rehearsal | All |
+### [#65](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/65) Scenarios: Bad data → bad conclusions (platform value) `P0`
 
-## Glossary
+Show the value of the platform, not of the strategy. Each scenario follows the same arc: a real or injected data problem → the pipeline detects it → handles it automatically → the conclusion changes, shown before/after. Covers stock splits, missing days / corrupted data, ticker changes, source disagreement, survivorship bias, and the headline case: a pair that looks profitable before cleaning and fails after.
 
-| Term | Issues | Meaning |
-|---|---|---|
-| **Raw / Staging / Curated** | #20–#22 | The three lake layers (Bronze / Silver / Gold): as received, cleaned, business-ready. |
-| **Idempotent load** | #33 #36 | Loading the same day twice gives the same result with no duplicates, so retries and backfills are safe. |
-| **SCD Type 2** | #34 | When a security changes sector or is delisted, add a new row with valid-from/to dates instead of overwriting. |
-| **Survivorship bias** | #27 #53 | Backtesting only on stocks that still exist inflates returns; the security master keeps delisted names. |
-| **Dev vs. full universe** | #19 #37 | Build on a small ticker set; backfill the full set once the pipeline is stable. |
-| **Cointegration (Engle-Granger)** | #40 | Stronger than correlation: tests that the spread between two prices is stationary. |
-| **Pair-count funnel** | #41 | Pairs surviving each filter: all combinations → correlation → cointegration → tradable. |
-| **S3A** | #14 | Hadoop connector that lets Spark read and write MinIO as if it were Amazon S3. |
-| **Partition pruning** | #50 | Files are split by date, so a one-month query skips every other file. |
-| **Data skew / salting** | #52 | One oversized key stalls a Spark task; salting spreads it across tasks. |
-| **Broadcast vs. shuffle join** | #56 | Copy a small table to every worker instead of reshuffling both tables. |
-| **Row store vs. column store** | #49 #51 | PostgreSQL stores rows together; DuckDB/Parquet store columns, much faster for analytics. |
+| Sub-issue | Title | Owner | Priority |
+|---|---|---|---|
+| [#66](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/66) | Scenario: Notebook prototype — one pair, before vs. after cleaning | all | P0 |
+| [#53](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/53) | Scenario: Survivorship bias (survivors-only vs. point-in-time universe) | D | P0 |
+| [#71](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/71) | Scenario: Demo storyline + visual plan | all | P0 |
+| [#72](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/72) | Scenario: Stock split — unadjusted vs. adjusted prices | B | P0 |
+| [#73](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/73) | Scenario: Data source disagreement (yfinance vs. Stooq) | B | P0 |
+| [#74](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/74) | Scenario: Missing days and corrupted data → pipeline response | A | P0 |
+| [#75](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/75) | Scenario: Ticker change (FB → META) | C | P0 |
+| [#76](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/76) | Scenario: Pair that looks profitable before cleaning but fails after | D | P0 |
 
----
-*Stack: Docker, MinIO (S3A), PostgreSQL, PySpark, Airflow, DuckDB, Streamlit. Data vendor still open ([#18](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/18)).*
+<!-- BOARD:END -->
