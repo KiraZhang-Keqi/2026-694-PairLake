@@ -8,6 +8,9 @@ RUN apt-get update \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/java-17
 
+# #15: mount point of the shared `warehouse` volume (DuckDB files); airflow user must write here
+RUN mkdir -p /opt/warehouse && chown 50000:0 /opt/warehouse && chmod 775 /opt/warehouse
+
 USER airflow
 # Pin apache-airflow so pip does not upgrade it while installing the rest
 RUN pip install --no-cache-dir \

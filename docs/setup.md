@@ -31,6 +31,7 @@ Later runs take seconds.
 | PostgreSQL | `docker compose -f infra/docker-compose.yml exec postgres psql -U pairlake pairlake` | `pairlake=#` prompt (`\q` to quit) |
 | Airflow UI | http://localhost:8080 (admin / admin) | UI loads, DAG `healthcheck` listed |
 | Spark ↔ MinIO | `make smoke` | `SPARK S3A SMOKE TEST: OK` |
+| Streamlit + DuckDB | http://localhost:8501 (after `make smoke`) | `SELECT 42` → 42, `read_parquet` row count from MinIO |
 | Everything | `make check` | 4 × OK |
 
 ## 5. Daily commands
@@ -40,11 +41,13 @@ Later runs take seconds.
 | `make down` | stop, keep data |
 | `make reset` | stop **and delete all data** (Postgres + MinIO) |
 | `make logs` | follow logs |
+| `make ps` | list services and their state |
 | `make check` | run the health check |
 
 ## 6. Troubleshooting
-- **Port already in use (5432 / 8080 / 9000 / 9001)**: another program uses it.
-  Stop it (e.g. a local Postgres) or change the left-hand port in `infra/docker-compose.yml`.
+- **Port already in use (5432 / 8080 / 8501 / 9000 / 9001)**: another program uses it.
+  Stop it, or for Postgres set `POSTGRES_PORT=5433` in `infra/.env`; for the others change the
+  left-hand port in `infra/docker-compose.yml`.
 - **`minio/minio` pull denied**: those images were removed from Docker Hub.
   We use `pgsty/minio` (set in `infra/.env`). Make sure your `infra/.env` is up to date with `infra/.env.example`.
 - **Bucket `lake` missing / Airflow DB missing after changing `infra/.env`**: init only runs on

@@ -10,6 +10,7 @@ USER = os.environ["MINIO_ROOT_USER"]
 PASSWORD = os.environ["MINIO_ROOT_PASSWORD"]
 ENDPOINT = os.getenv("MINIO_ENDPOINT", "http://minio:9000")
 TMP_PATH = "lake/tmp/healthcheck"
+WAREHOUSE_DIR = os.getenv("WAREHOUSE_DIR", "/opt/warehouse")
 
 
 def check_postgres():
@@ -53,7 +54,8 @@ def check_duckdb():
     import duckdb
 
     host = ENDPOINT.replace("http://", "").replace("https://", "")
-    con = duckdb.connect()
+    # file on the shared `warehouse` volume (#15) proves Airflow can write where Streamlit reads
+    con = duckdb.connect(os.path.join(WAREHOUSE_DIR, "healthcheck.duckdb"))
     con.execute("INSTALL httpfs; LOAD httpfs;")
     con.execute(
         f"""CREATE SECRET minio (TYPE S3, KEY_ID '{USER}', SECRET '{PASSWORD}',

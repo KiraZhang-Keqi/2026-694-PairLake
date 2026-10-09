@@ -13,12 +13,14 @@ x-airflow-common: &airflow-common
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
     MINIO_ENDPOINT: http://minio:9000
     PYTHONPATH: /opt/airflow
+    WAREHOUSE_DIR: /opt/warehouse
   volumes:
     - ../dags:/opt/airflow/dags
     - ../spark_jobs:/opt/airflow/spark_jobs
     - ../ingestion:/opt/airflow/ingestion
     - ../dq:/opt/airflow/dq
     - ./scripts:/opt/airflow/scripts
+    - warehouse:/opt/warehouse
 
 services:
   # ---------- #13: PostgreSQL ----------
@@ -29,7 +31,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"   # host port; change in .env if 5432 is taken
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -110,8 +112,25 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # streamlit + shared `warehouse` volume: added in #15 (M4)
+  # ---------- #15: Streamlit + DuckDB ----------
+  streamlit:
+    build: ./docker/streamlit
+    image: pairlake-streamlit:latest
+    env_file: .env
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      WAREHOUSE_DIR: /opt/warehouse
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../dashboard:/opt/dashboard
+      - warehouse:/opt/warehouse
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
 volumes:
   pgdata:
   miniodata:
+  warehouse:   # DuckDB file(s), shared by Airflow (writer) and Streamlit (reader)

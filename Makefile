@@ -1,4 +1,4 @@
-.PHONY: up down reset logs check smoke
+.PHONY: up down reset logs ps check smoke
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -18,6 +18,9 @@ reset:
 
 logs:
 	$(COMPOSE) logs -f --tail=100
+
+ps:
+	$(COMPOSE) ps
 
 # #17: Postgres, MinIO, Spark, DuckDB -> 4 x OK
 check:
