@@ -1,0 +1,89 @@
+# Dataset sizes: development vs. full universe (#19)
+
+Two universes, same code. Develop and test everything on **dev**; run the final numbers on **full**.
+
+| | Dev universe | Full universe |
+|---|---|---|
+| Purpose | fast iteration, every scenario reproducible in minutes | course size requirement (≥ 1 M price rows), final results |
+| Tickers | **191** (`config/universe_dev.csv`) | **≈ 5,800** NYSE + Nasdaq common stocks on the SEC list, + delisted where a source has them |
+| Sectors | Technology (120), Utilities (55), + scenario sectors: Financials (13), Autos (3) | all SIC-mapped sectors |
+| Window | **2022-01-01 → 2024-12-31** (753 trading days) | **2016-10-01 → 2026-09-30** (10 years) |
+| Price rows (`fact_daily_price`, one source, one variant) | **136,613** measured | **≈ 11.2 M** estimated |
+| Raw Parquet (snappy) | 3.6 MB measured | ≈ 300 MB estimated |
+| yfinance download time | < 1 min | tens of minutes (batched, rate-limited; measure in #37) |
+
+Row counts are counted **once**: one source, one data variant, table `fact_daily_price`.
+Copies per source or per variant do not add to the requirement.
+
+## Dev universe
+
+Built by `python config/build_universe_dev.py` (add `--measure` to re-run the numbers above).
+
+**Why 2022–2024 and not "the last 3 years":** this window contains almost every scenario event:
+
+| Event | Date | Scenario |
+|---|---|---|
+| AMZN 20:1, GOOGL 20:1, TSLA 3:1 splits | 2022-06 → 2022-08 | split (#72) |
+| FB → META ticker change | 2022-06-09 | ticker change (#75) |
+| SIVB, SBNY, FRC failures / delisting | 2023-03 → 2023-05 | survivorship (#53) |
+| NVDA 10:1, AVGO 10:1 splits | 2024-06-10, 2024-07-15 | split (#72), headline (#76) |
+
+AAPL's 4:1 split (2020-08-31) falls outside the window. AAPL stays in as a large-cap anchor, and the
+prototype (#66) covers its split on 2019–2026 data.
+
+**Selection rule:**
+1. SEC `company_tickers_exchange.json`, NYSE + Nasdaq only, warrants/units/rights/preferreds dropped by
+   symbol shape, one share class per CIK.
+2. Sector from the SIC code in `data.sec.gov/submissions/CIK##########.json`:
+   Technology = SIC 3570–3579, 3600–3699, 7370–7379; Utilities = 4900–4991.
+3. The SEC list is (roughly) ordered by market cap, so we take the top 120 Technology and top 55 Utilities names.
+4. Forced in: every scenario ticker (`role = scenario`) and its same-sector peers (`role = scenario_peer`).
+5. Dropped: 9 of today's large caps that were not listed yet in 2022–2024 (0 rows in the window).
+
+**Coverage check (`--measure`, yfinance, run 2026-10-09):**
+
+| | Count | Notes |
+|---|---|---|
+| Tickers with data | 190 / 191 | |
+| No data | 1 | SIVB — delisted, not on yfinance; needs the second source (#18) |
+| Partial history (IPO inside window) | 13 | ARM, RDDT, GEV, … — real late listings, not gaps |
+| Post-delisting OTC only | 1 | SBNY: only 2024-08 → 2024-12 (OTC), the pre-failure history is missing |
+| Full history incl. post-delisting OTC | 1 | FRCB (First Republic) — staging must cut it at the delist date |
+| Internal missing days | **0** | no ticker has a gap inside its own history |
+
+→ "Tickers with known gaps" do not exist in yfinance for this universe. The missing-days scenario (#74)
+must use **injected** gaps (`dq/inject.py`), and we keep SBNY / FRCB as the real-world gap/delisting cases.
+
+**Look-ahead bias:** building a 2022 universe from today's SEC list includes companies that only
+exist today and leaves out companies that died (SIVB). That is exactly the survivors-only vs.
+point-in-time difference the survivorship scenario (#53) shows.
+
+## Full universe
+
+**Estimate method** (prototype #66, section 7): 50 random tickers from the 5,842 NYSE + Nasdaq
+common stocks, 10 years of yfinance prices.
+
+| | Value |
+|---|---|
+| Tickers with data | 50 / 50 |
+| Avg rows per ticker | 1,912 (median 2,512, max possible 2,519) |
+| Estimate | 1,912 × 5,842 ≈ **11.2 M rows** |
+| Bytes per row (Parquet, snappy) | 23–27 |
+| Estimate size | ≈ 260–300 MB |
+
+**Options, from cheapest to fullest:**
+
+| Option | Rows (est.) | ≥ 1 M? | Survivorship scenario? |
+|---|---|---|---|
+| S&P 500 current members × 10 y | ≈ 1.2 M | yes, barely | no |
+| S&P 500 incl. historical / delisted members × 15 y | ≈ 1.5–2.7 M | yes | **yes** |
+| All SEC common stocks × 10 y (survivors) | ≈ 11.2 M | yes | no |
+| All SEC common stocks × 10 y + delisted | ≈ 12 M+ | yes | yes, if a source has delisted prices |
+
+**Recommendation:** run the full pipeline on **all SEC common stocks × 10 years** (≈ 11 M rows — enough
+headroom for the Spark/partitioning benchmarks) and add **historical S&P 500 members incl. delisted** for
+the point-in-time variant. If the full backfill (#37) is too slow on a laptop, fall back to
+S&P 500 incl. historical members × 15 y (still ≥ 1.5 M rows).
+
+**Open dependency:** delisted prices. yfinance returned 0 rows for ~50 tested delisted tickers
+(prototype FINDINGS #5). The point-in-time variant needs the second source chosen in #18.
