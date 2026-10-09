@@ -1,0 +1,9 @@
+yfinance
+pandas
+numpy
+statsmodels
+pyarrow
+matplotlib
+requests
+nbformat
+jupyter
