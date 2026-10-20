@@ -34,9 +34,9 @@
 | Corporate actions | `raw/corporate_actions/source=<source>/dt=YYYY-MM-DD/part-<batch>.parquet` | download batch | #28 |
 | Ticker changes | `raw/ticker_changes/source=manual/dt=YYYY-MM-DD/part-0.parquet` | snapshot | #27 |
 
-`<source>` values: `yfinance`, `sec`, `manual` (hand-curated seed files, e.g. delisted banks), and the second
-price source chosen in #18. **Stooq is on hold:** its CSV endpoint now returns a JavaScript challenge
-instead of data (prototype finding #3). The value for the second source is added here once #18 decides.
+`<source>` values: `yfinance`, `tiingo` (second price source, decided in #18 — see [sources.md](../sources.md)),
+`sec`, `manual` (hand-curated seed files, e.g. delisted banks). Stooq was dropped: its CSV endpoint returns a
+JavaScript challenge instead of data (prototype finding #3).
 
 ## `raw/prices/`
 
@@ -65,7 +65,7 @@ The unadjusted close and the source's adjusted close are stored side by side. **
 | Source | `close` is | `adj_close` is | Unadjusted price |
 |---|---|---|---|
 | yfinance (`auto_adjust=False, actions=True`) | **split-adjusted as of `ingested_at`** | split- and dividend-adjusted | rebuilt in staging: `close × split_factor` |
-| second source (#18) | to be recorded here | to be recorded here | |
+| tiingo (`/tiingo/daily/<ticker>/prices`) | **unadjusted** (the traded price) | split- and dividend-adjusted (`adjClose`) | `raw.close` |
 
 yfinance does not deliver true unadjusted prices: NVDA on 2024-06-07 comes back as `close = 120.89`; the
 real close was $1,208.88. Volume is split-adjusted the same way. This is a property of the source, so it
@@ -76,7 +76,10 @@ lives in this table and in `meta.dataset_registry`, not as a column on every row
 
 Mapping from yfinance (`yf.download(..., group_by="ticker")` → long format):
 `Open→open, High→high, Low→low, Close→close, Adj Close→adj_close, Volume→volume, Dividends→dividends,
-Stock Splits→stock_splits`. Rows where every price column is NaN (ticker did not trade / not listed) are
+Stock Splits→stock_splits`.
+
+Mapping from Tiingo: `open, high, low, close, volume` as named, `adjClose→adj_close`, `divCash→dividends`,
+`splitFactor→stock_splits` with `1.0 → 0` (no split that day). Rows where every price column is NaN (ticker did not trade / not listed) are
 not written.
 
 ## `raw/securities/`
@@ -167,4 +170,5 @@ with the original payload (file as received, or rows with the raw columns) plus 
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-10-20 | Second price source = `tiingo` (#18): unadjusted `close`, mapping added. |
 | 2026-10-20 | Approved by A/B (Kira). Price file names carry the trade-date window (rule 7) so same-day runs never overwrite each other; corporate actions cover full ticker history; `delist_date` = last real trade (FRC verified 2023-04-28); delisting info matched on `ticker` or `successor_ticker`; manual seed overrides SEC rows. |
