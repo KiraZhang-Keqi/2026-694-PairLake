@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Issue | #21 |
-| Status | **Draft — needs approval from B** (producer: #29, #30, #31) **and D** (consumer: #39–#43) |
+| Status | **Approved by A/B (Kira), 2026-10-20** (producer: #29, #30, #31). D (consumer: #39–#43) approves through the review of the sign-off PR. |
 | Input | [raw.md](raw.md) |
 | Location | `s3://lake/processed/` |
 | Format | Parquet, snappy, sorted by `(ticker, trade_date)` within each file |
@@ -17,6 +17,27 @@
 3. **`close` is always the real traded price** (unadjusted), whatever the source delivered. The variant
    decides only what goes into `adj_close` (and therefore `ret_1d`).
 4. Writes overwrite whole partitions (`variant_id`, `dt`), so re-running a day is idempotent.
+
+## Jobs
+
+The price pipeline is **three jobs**, run in this order per variant. Each one takes
+`--variant <variant_id>` and `--start/--end` (or `--date`), writes `variant_id` + `run_id` on every row and
+logs one `meta.pipeline_runs` row.
+
+| Order | Job | Reads | Writes | Issue |
+|---|---|---|---|---|
+| 0 | `spark_jobs/calendar.py build` (variant-independent, once) | `pandas_market_calendars` | `processed/calendar/` | #31 |
+| 1 | `spark_jobs/clean_prices.py` | `raw/prices/source=<variant source>/` | `processed/prices_clean/` + quarantine | #29 |
+| 2 | `spark_jobs/adjust_prices.py` | `processed/prices_clean/`, `raw/corporate_actions/`, `raw/securities/`, `raw/ticker_changes/`, `processed/calendar/` | `processed/prices/`, `processed/flags/big_moves/` + quarantine | #30 |
+| 3 | `spark_jobs/calendar.py check` | `processed/prices/`, `processed/calendar/` | `meta.dq_check_results` (one row per gap) | #31 |
+
+Why two price jobs instead of one: cleaning (hard checks on the source's own values) and adjustment
+(variant profile) fail for different reasons and are re-run independently; the intermediate
+`processed/prices_clean/` lets #30 be re-run without re-reading raw. Consumers read only
+`processed/prices/`.
+
+A job asked for `[start, end]` reads the ticker's previous row before `start` too, so `ret_1d` and the
+gap policy are correct on the first day of the window, but it writes only `[start, end]`.
 
 ## Data variants
 
@@ -78,6 +99,17 @@ s3://lake/processed/prices/variant_id=<variant_id>/dt=YYYY-MM-DD/part-*.parquet
 Columns not carried from raw: `adj_close` of the source (dividend-adjusted) stays in raw; `dividends` and
 `stock_splits` live in `raw/corporate_actions/`.
 
+### `processed/prices_clean/` (internal, job 1 → job 2)
+
+```
+s3://lake/processed/prices_clean/variant_id=<variant_id>/dt=YYYY-MM-DD/part-*.parquet
+```
+
+Raw rows after picking, casting and the hard checks, **still on the source's price basis** (for yfinance:
+split-adjusted as of `ingested_at`). Columns: `ticker, trade_date, open, high, low, close, volume, source,
+ingested_at, variant_id, run_id` with the types of `processed/prices/`. `dt` = `trade_date`. Not a
+consumer interface — read `processed/prices/` instead.
+
 ### Picking the raw row
 
 Raw is append-only, so one `(source, ticker, trade_date)` can appear in several `dt=` partitions. Staging
@@ -129,10 +161,18 @@ to pairs. Days before a ticker's first row (late IPO) are not gaps.
 
 ### Universe filter
 
-* `survivors`: keep tickers on the latest `raw/securities` snapshot that are not `is_delisted`.
+The universe is the set of tickers that were ingested into raw (the dev or full universe file). The
+filter decides which of them a variant keeps. Securities = latest `raw/securities` snapshot of `sec` and
+`manual` (manual wins for the same ticker). A price ticker matches a security on `ticker` **or**
+`successor_ticker` (First Republic's history is served as `FRCB`, its row is `FRC → FRCB`).
+
+* `survivors`: drop tickers whose security is `is_delisted`. These are removed by design, not by a
+  check, so they are not quarantined; the run logs one `universe_filter` row (severity minor, action
+  `warn`, `detail` = dropped tickers).
 * `pit`: keep all tickers; rows with `trade_date > delist_date` go to quarantine with
   `reason = after_delist` (prototype: post-delisting OTC prices for FRCB gave Sharpe +1.7 on a pair that lost
   everything).
+* A ticker with no security row is kept in both modes and logged as `security_unknown` (minor, warn).
 
 ### Ticker mapping
 
@@ -141,13 +181,18 @@ With `ticker_mapping` on, `ticker` is the current symbol of the security (from `
 short histories. A ticker is mapped only for dates **before** its `change_date` — a later reuse of the
 old symbol (FB is an ETF since 2025-06) is never mapped.
 
+yfinance already serves Meta's whole history under `META` (prototype finding #7), so on yfinance data the
+mapping changes no row; it matters for any input keyed on the old symbol (another source, injected data
+for #75).
+
 ## Quarantine
 
 ```
 s3://lake/quarantine/staging/variant_id=<variant_id>/check=<check_name>/dt=YYYY-MM-DD/part-*.parquet
 ```
 
-`dt` = run date. Columns: every staging column that could be computed (raw values otherwise) plus
+`dt` = `trade_date` of the quarantined row, so re-running a date range overwrites exactly the quarantine
+partitions it produced (same idempotency rule as the output). Columns: every staging column that could be computed (raw values otherwise) plus
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -162,7 +207,7 @@ s3://lake/quarantine/staging/variant_id=<variant_id>/check=<check_name>/dt=YYYY-
 | Check | Hard/soft | Severity | Action |
 |---|---|---|---|
 | `schema_matches` | hard | critical | block |
-| `not_null(ticker, trade_date, close)` | hard | critical | quarantine |
+| `not_null(ticker, trade_date, open, high, low, close, volume)` | hard | critical | quarantine |
 | `positive_price` (`open, high, low, close > 0`) | hard | critical | quarantine |
 | `unique_key(variant_id, ticker, trade_date)` | hard | major | fix (keep latest `ingested_at`) |
 | `high_low_consistent` (`low ≤ open, close ≤ high`) | soft | minor | warn |
@@ -174,11 +219,12 @@ s3://lake/quarantine/staging/variant_id=<variant_id>/check=<check_name>/dt=YYYY-
 
 | Dataset | Path | Grain | Producer |
 |---|---|---|---|
-| Trading calendar | `processed/calendar/` | one row per NYSE trading day: `trade_date DATE`, `is_trading_day BOOLEAN` | #31 |
-| Big moves | `processed/flags/big_moves/variant_id=<id>/` | one row per flagged `(ticker, trade_date)`, staging columns + `split_on_day BOOLEAN` | #30 |
+| Trading calendar | `processed/calendar/` | one row per **calendar** day (so `dim_date` can be filled from it): `trade_date DATE`, `is_trading_day BOOLEAN` | #31 |
+| Big moves | `processed/flags/big_moves/variant_id=<id>/dt=YYYY-MM-DD/` | one row per flagged `(ticker, trade_date)`, staging columns + `split_on_day BOOLEAN`; `dt` = `trade_date` | #30 |
 
 ## Change log
 
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-10-20 | Approved by A/B (Kira). Added [Jobs](#jobs) (clean → adjust, internal `processed/prices_clean/`); `not_null` covers every non-null output column; universe filter matches `successor_ticker`, survivors drop is logged not quarantined, `security_unknown`; quarantine and big-moves `dt` = `trade_date` (idempotent re-runs); calendar has one row per calendar day; note that ticker mapping is a no-op on yfinance. |
