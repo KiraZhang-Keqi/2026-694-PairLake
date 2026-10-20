@@ -63,9 +63,9 @@ Initial variants:
 | `yf_splitadj_survivors` | yfinance | splitadj | survivors | split (#72) — "after" |
 | `yf_clean_survivors` | yfinance | clean | survivors | survivorship (#53) — "before"; baseline for #74, #75 |
 | `yf_clean_pit` | yfinance | clean | pit | survivorship (#53) — "after" |
-| `<src2>_clean_survivors` | second source (#18) | clean | survivors | source disagreement (#73) |
+| `tiingo_clean_survivors` | tiingo | clean | survivors | source disagreement (#73) |
 
-The last row is named once #18 picks the second source (Stooq CSV is blocked, see [raw.md](raw.md)).
+Tiingo is the second source chosen in #18 ([sources.md](../sources.md)); its `close` is already unadjusted.
 Scenario #74 adds variants on injected data (e.g. `yf_inject_checksoff_survivors`) through the same registry.
 
 `dq_exclusions` controls the **soft** checks only. Hard checks (unparseable values, null key, non-positive
@@ -227,4 +227,5 @@ partitions it produced (same idempotency rule as the output). Columns: every sta
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-10-20 | Fifth variant named `tiingo_clean_survivors` (#18 decision). |
 | 2026-10-20 | Approved by A/B (Kira). Added [Jobs](#jobs) (clean → adjust, internal `processed/prices_clean/`); `not_null` covers every non-null output column; universe filter matches `successor_ticker`, survivors drop is logged not quarantined, `security_unknown`; quarantine and big-moves `dt` = `trade_date` (idempotent re-runs); calendar has one row per calendar day; note that ticker mapping is a no-op on yfinance. |
