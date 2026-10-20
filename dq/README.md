@@ -7,6 +7,7 @@
 | `runner.py` | `apply_checks()`: runs checks in order, applies each check's action, logs every result |
 | `raw_checks.py` | raw-layer checks on one ingestion of `raw/prices` (DAG tasks `validate_schema`, `quality_checks_raw`) |
 | `selftest.py` | proves pandas == Spark and writes one quarantine example to MinIO |
+| `variants.py` | `config/variants.yml` → `meta.data_variants` (#67) |
 
 ## Concepts
 

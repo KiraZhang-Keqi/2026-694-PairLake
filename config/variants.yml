@@ -1,0 +1,35 @@
+# #67: data variant registry = source x cleaning profile x universe mode (docs/contracts/staging.md).
+# Loaded into meta.data_variants by `python -m dq.variants` (DAG start). Each entry's config_hash changes
+# when any resolved field changes. How to add one: docs/variants.md.
+
+profiles:            # which fixes are on
+  raw:      {split_adjust: false, gap_policy: none,    ticker_mapping: false, dq_exclusions: false}
+  splitadj: {split_adjust: true,  gap_policy: none,    ticker_mapping: false, dq_exclusions: false}
+  clean:    {split_adjust: true,  gap_policy: ffill_1, ticker_mapping: true,  dq_exclusions: true}
+
+variants:            # <source>_<profile>_<universe>; universe_mode: survivors | pit
+  yf_raw_survivors:
+    source: yfinance
+    cleaning_profile: raw
+    universe_mode: survivors
+    description: "yfinance, no fixes, today's listed tickers: the naive loader (split scenario 'before')"
+  yf_splitadj_survivors:
+    source: yfinance
+    cleaning_profile: splitadj
+    universe_mode: survivors
+    description: "yfinance, split-adjusted only (split scenario 'after')"
+  yf_clean_survivors:
+    source: yfinance
+    cleaning_profile: clean
+    universe_mode: survivors
+    description: "yfinance, all fixes, survivors only (survivorship 'before'; baseline for gap and ticker scenarios)"
+  yf_clean_pit:
+    source: yfinance
+    cleaning_profile: clean
+    universe_mode: pit
+    description: "yfinance, all fixes, point-in-time incl. delisted, cut at delist date (survivorship 'after')"
+  tiingo_clean_survivors:
+    source: tiingo
+    cleaning_profile: clean
+    universe_mode: survivors
+    description: "Tiingo, all fixes, survivors only (source-disagreement scenario #73)"
