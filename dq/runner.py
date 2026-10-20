@@ -127,7 +127,7 @@ def apply_checks(df, checks, *, run_id, dataset_id, variant_id=None, quarantine=
         base = dict(run_id=run_id, dataset_id=dataset_id, variant_id=variant_id, check_name=check.name,
                     severity=check.severity, action=action, rows_checked=res.rows_checked)
         if res.passed:
-            ids = meta_log.log_checks([dict(base, passed=True, rows_failed=0, detail=res.detail)])
+            ids = meta_log.log_checks([dict(base, passed=True, rows_failed=res.rows_failed, detail=res.detail)])
         else:
             groups = _groups(check, res.failed_rows if check.row_level else None, ticker_col, date_col)
             qpath = quarantine(check) if (action == "quarantine" and quarantine) else None
