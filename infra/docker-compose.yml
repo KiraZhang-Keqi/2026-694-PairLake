@@ -19,6 +19,8 @@ x-airflow-common: &airflow-common
     - ../spark_jobs:/opt/airflow/spark_jobs
     - ../ingestion:/opt/airflow/ingestion
     - ../dq:/opt/airflow/dq
+    - ../config:/opt/airflow/config
+    - ../warehouse:/opt/airflow/warehouse
     - ./scripts:/opt/airflow/scripts
     - warehouse:/opt/warehouse
 

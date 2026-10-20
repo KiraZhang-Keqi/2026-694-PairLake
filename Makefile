@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps check smoke
+.PHONY: up down reset logs ps check smoke meta
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -29,3 +29,9 @@ check:
 # #14: spark-submit writes/reads s3a://lake/tmp/
 smoke:
 	$(COMPOSE) exec airflow-scheduler spark-submit /opt/airflow/scripts/spark_s3a_smoke.py
+
+# #24: create/upgrade the meta schema (idempotent; init.sql only runs on an empty volume)
+#      and register every contract dataset in meta.dataset_registry
+meta:
+	$(COMPOSE) exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < warehouse/meta_ddl.sql
+	$(COMPOSE) exec -T airflow-scheduler python -m dq.meta_log register
