@@ -43,6 +43,7 @@ Later runs take seconds.
 | `make logs` | follow logs |
 | `make ps` | list services and their state |
 | `make check` | run the health check |
+| `make meta` | create/upgrade the `meta` schema in Postgres and register the contract datasets (idempotent; run after `make up` and after pulling a DDL change) |
 
 ## 6. Troubleshooting
 - **Port already in use (5432 / 8080 / 8501 / 9000 / 9001)**: another program uses it.
