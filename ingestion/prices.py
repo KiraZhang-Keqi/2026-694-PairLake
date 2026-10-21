@@ -45,6 +45,7 @@ PRICE_COLS = ["open", "high", "low", "close", "adj_close"]
 YF_COLUMNS = {"Open": "open", "High": "high", "Low": "low", "Close": "close", "Adj Close": "adj_close",
               "Volume": "volume", "Dividends": "dividends", "Stock Splits": "stock_splits"}
 FAILED_DIR = ROOT / "data" / "ingestion" / "failed_tickers"
+FETCH_COLS = ["ticker", "trade_date", *YF_COLUMNS.values()]  # what every fetcher returns, also when empty
 
 
 def fetch_yfinance(tickers, start, end):
@@ -52,7 +53,7 @@ def fetch_yfinance(tickers, start, end):
     raw = yf.download(tickers, start=start, end=end + dt.timedelta(days=1), auto_adjust=False, actions=True,
                       group_by="ticker", progress=False, threads=True, multi_level_index=True)
     if raw is None or raw.empty:
-        return pd.DataFrame(columns=["ticker", "trade_date", *YF_COLUMNS.values()])
+        return pd.DataFrame(columns=FETCH_COLS)
     long = raw.stack(level=0, future_stack=True).rename_axis(["trade_date", "ticker"]).reset_index()
     long = long.rename(columns=YF_COLUMNS)
     for col in YF_COLUMNS.values():
@@ -77,7 +78,10 @@ def fetch_tiingo(tickers, start, end):
         if r.status_code == 429:
             raise RuntimeError(f"Tiingo rate limit (429) at {t}")
         r.raise_for_status()
-        df = pd.DataFrame(r.json())
+        rows = r.json()
+        if isinstance(rows, dict):  # an error object instead of rows, e.g. the hourly allocation message
+            raise RuntimeError(f"Tiingo error at {t}: {rows.get('detail', rows)}")
+        df = pd.DataFrame(rows)
         if df.empty:
             continue
         frames.append(pd.DataFrame({
@@ -87,7 +91,7 @@ def fetch_tiingo(tickers, start, end):
             "adj_close": df["adjClose"], "volume": df["volume"], "dividends": df["divCash"],
             "stock_splits": df["splitFactor"].where(df["splitFactor"] != 1.0, 0.0),  # contract: 0 if none
         }))
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["ticker", "trade_date"])
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=FETCH_COLS)
 
 
 FETCHERS = {"yfinance": fetch_yfinance, "tiingo": fetch_tiingo}
