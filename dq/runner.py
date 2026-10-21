@@ -65,7 +65,7 @@ def _reason(check):
     d = check.describe()
     if check.name == "not_null":
         return f"null in {','.join(d['columns'])}"
-    if "columns" in d:  # the offending values are appended per row
+    if "columns" in d or getattr(check, "spark_reason", None):  # the offending values are appended per row
         return check.name
     return f"{check.name}: {d}" if d else check.name
 
@@ -81,6 +81,8 @@ def _with_dq_columns(check, failed, ids_by_ticker, ticker_col):
         cols = [c for c in check.describe().get("columns", []) if c in failed.columns]
         detail = F.concat_ws(", ", *[F.concat(F.lit(f"{c} = "), F.coalesce(F.col(c).cast("string"), F.lit("null")))
                                       for c in cols]) if cols else F.lit("")
+        if getattr(check, "spark_reason", None):
+            detail = check.spark_reason()
         return (failed.join(F.broadcast(m), ticker_col, "left")
                 .withColumn("dq_check", F.lit(check.name))
                 .withColumn("dq_reason", F.concat_ws(": ", F.lit(reason), detail))
