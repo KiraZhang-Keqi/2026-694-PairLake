@@ -188,6 +188,7 @@ A new version starts when `ticker`, `name` or `sector_key` changes. Example: Met
 | `split_adjust`, `ticker_mapping`, `dq_exclusions` | BOOLEAN | |
 | `gap_policy` | VARCHAR | |
 | `description` | VARCHAR | one line for the dashboard |
+| `config_hash` | VARCHAR | copied from `meta.data_variants`; a changed hash = the variant definition changed |
 
 Loaded from `meta.data_variants` (#32). `variant_key` never changes once assigned.
 
@@ -311,3 +312,4 @@ pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-11-17 | DDL in `warehouse/ddl.sql` (#32): `dim_variant.config_hash` added; FKs documented, not declared (DuckDB blocks UPDATE/DELETE on referenced rows, which SCD2 and delete-then-insert need) |

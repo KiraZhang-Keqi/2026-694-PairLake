@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps check smoke meta
+.PHONY: up down reset logs ps check smoke meta warehouse
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -35,3 +35,7 @@ smoke:
 meta:
 	$(COMPOSE) exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < warehouse/meta_ddl.sql
 	$(COMPOSE) exec -T airflow-scheduler python -m dq.meta_log register
+
+# #32: create/upgrade the DuckDB warehouse (/opt/warehouse/pairlake.duckdb) and load the dimensions (idempotent)
+warehouse:
+	$(COMPOSE) exec -T airflow-scheduler python warehouse/init_db.py
