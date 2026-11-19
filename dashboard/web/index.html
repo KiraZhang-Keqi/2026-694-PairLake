@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PairLake</title>
+  <meta name="description" content="How bad data leads to bad pair-trading conclusions, and what the pipeline did about it.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='16' r='8' fill='%232a78d6'/%3E%3Ccircle cx='21' cy='16' r='8' fill='%23eb6834' fill-opacity='.85'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-in">
+      <a class="brand" href="#/">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="11" cy="16" r="8" class="dot-a"/><circle cx="21" cy="16" r="8" class="dot-b"/></svg>
+        <span>PairLake</span>
+      </a>
+      <nav class="nav" id="nav">
+        <a href="#/" data-route="home">Start here</a>
+        <a href="#/stories" data-route="stories">Scenario stories</a>
+        <a href="#/pipeline" data-route="pipeline">Pipeline &amp; issues</a>
+        <a href="#/pair" data-route="pair">Pair lookup</a>
+      </nav>
+      <div class="topbar-right">
+        <span id="source-badge"></span>
+        <button class="icon-btn" id="theme-btn" title="Switch light / dark" aria-label="Switch light or dark mode">◐</button>
+        <button class="icon-btn" id="glossary-btn" title="Glossary" aria-label="Open glossary">?</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app" class="page"><div class="loading">Loading…</div></main>
+
+  <dialog id="glossary" class="glossary">
+    <form method="dialog"><button class="icon-btn close" aria-label="Close">✕</button></form>
+    <h2>Glossary</h2>
+    <dl>
+      <dt>Pair</dt><dd>Two stocks of the same sector, e.g. <code>AMD:AVGO</code>. Pairs trading bets that their price gap returns to normal.</dd>
+      <dt>Data version</dt><dd>One version of the cleaned prices: which source, which fixes are on, which stocks are included. Same code, different data, so conclusions can be compared.</dd>
+      <dt>The four gates</dt><dd>Every pair goes <i>same sector → correlated → cointegrated → traded</i>. Where it stops, and why, is its verdict.</dd>
+      <dt>Verdict change</dt><dd>A pair stops at a different gate in two versions, or its backtest turns from profit to loss.</dd>
+      <dt>Sharpe</dt><dd>Return per unit of risk of the pair's backtest. Above 0 means it made money.</dd>
+      <dt>z-score</dt><dd>How far the price gap is from its recent average, in standard deviations. Beyond ±2 a trade opens.</dd>
+      <dt>Data issue</dt><dd>One failed data-quality check on one stock and date range.</dd>
+      <dt>What the pipeline did</dt><dd>⛔ blocked the load · 🧪 quarantined the rows · 🔧 fixed the data · ⚠️ only warned (data used as is).</dd>
+    </dl>
+  </dialog>
+
+  <script src="/static/vendor/vega.min.js"></script>
+  <script src="/static/vendor/vega-lite.min.js"></script>
+  <script src="/static/vendor/vega-embed.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
