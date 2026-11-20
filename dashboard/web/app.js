@@ -25,12 +25,12 @@ const STAGE = { same_sector: "Same sector", correlated: "Correlated", cointegrat
   not_in_universe: "Not in universe" };
 const GATE = { same_sector: "Same sector", correlated: "Passed correlation", cointegrated: "Passed cointegration",
   traded: "Traded" };
-const ACTION = { block: ["⛔", "blocked"], quarantine: ["🧪", "quarantined"], fix: ["🔧", "fixed"], warn: ["⚠️", "only warned"] };
+const ACTION = { block: "Blocked", quarantine: "Quarantined", fix: "Fixed", warn: "Warned only" };
 const ACTION_MEANS = { block: "the load was stopped", quarantine: "the bad rows were moved aside",
   fix: "the pipeline corrected the data", warn: "logged, but the data was used as is" };
-const SEV = { critical: "🔴", major: "🟠", minor: "🟡" };
+const SEVS = ["critical", "major", "minor"];
 const SCENARIO = { split: "Stock split", ticker: "Ticker change", gaps: "Missing days", survivorship: "Delisted stocks",
-  source: "Data source", hero: "All fixes at once" };
+  source: "Data source", hero: "All controls combined" };
 const STEPS = {
   ingest: ["1", "Download prices"], clean: ["2", "Clean"], adjust: ["3", "Adjust + check"],
   load_prices: ["4", "Load warehouse"], pairs: ["5", "Find + test pairs"], load_curated: ["6", "Load pair results"],
@@ -45,9 +45,11 @@ const fmt = (x, d = 2) => (x == null || Number.isNaN(x) ? "–" : Number(x).toFi
 const pct = (x, d = 1) => (x == null || Number.isNaN(x) ? "–" : `${x >= 0 ? "+" : ""}${(100 * x).toFixed(d)}%`);
 const int = (x) => (x == null ? "–" : Number(x).toLocaleString("en-US"));
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const action = (a) => (a ? `${ACTION[a]?.[0] || ""} ${ACTION[a]?.[1] || a}` : "–");
-const sevBadge = (s) => (s ? `<span class="badge ${s}">${SEV[s] || ""} ${s}</span>` : "");
-const actBadge = (a) => (a ? `<span class="badge${a === "fix" ? " good" : a === "block" ? " critical" : ""}">${action(a)}</span>` : "");
+const sevBadge = (s) => (s ? `<span class="tag sev ${s}">${s[0].toUpperCase() + s.slice(1)}</span>` : "");
+const actBadge = (a) => (a ? `<span class="tag t-${a}">${esc(ACTION[a] || a)}</span>` : "");
+const tag = (cls, text) => `<span class="tag ${cls}">${text}</span>`;
+const signed = (x, d = 2) => (x == null || Number.isNaN(x) ? "–" : `${x > 0 ? "+" : ""}${Number(x).toFixed(d)}`);
+const tone = (x) => (x == null || Number.isNaN(x) || x === 0 ? "" : x > 0 ? "up" : "dn");
 
 function reason(detail) {
   if (!detail) return "passed every gate";
@@ -76,25 +78,16 @@ async function api(path, params = {}) {
 // ------------------------------------------------------------------ building blocks
 const $app = () => document.getElementById("app");
 
-function header({ eyebrow, title, lead, steps, label = "How to read this page" }) {
-  return `
-    ${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}
-    <h1 class="page-title">${title}</h1>
-    <p class="lead">${lead}</p>
-    ${steps ? `<div class="guide-label">${label}</div>
-      <div class="guide" style="--n:${steps.length}">${steps.map((s, i) => `
-        <div class="guide-step"><span class="n">${i + 1}</span><div>${s}</div></div>`).join("")}</div>` : ""}
-    ${demoNote()}`;
+function header({ crumb, title, lead }) {
+  return `<div class="ph"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${title}</h1>${lead ? `<p>${lead}</p>` : ""}</div></div>`;
 }
 
-function demoNote() {
-  return state.meta?.source === "demo"
-    ? `<div class="demo-note">🧪 <span><b>Demo data.</b> Pair results are synthetic until the pairs jobs (#39–#43) deliver real ones. The pipeline code that produced them is the real one.</span></div>`
-    : "";
+function section(n, title, text, right = "") {
+  return `<div class="panel-h"><h2><span class="num">Exhibit ${n}</span> ${title}</h2>${right ? `<span class="right">${right}</span>` : ""}</div>${text ? `<p class="panel-note">${text}</p>` : ""}`;
 }
 
-function section(n, title, text) {
-  return `<div class="section-head"><span class="num">${n}</span><div><h2>${title}</h2>${text ? `<p>${text}</p>` : ""}</div></div>`;
+function panel(title, body, right = "") {
+  return `<div class="panel"><div class="panel-h"><h3>${title}</h3>${right ? `<span class="right">${right}</span>` : ""}</div>${body}</div>`;
 }
 
 function table(cols, rows, { empty = "Nothing to show.", rowAttr } = {}) {
@@ -103,29 +96,40 @@ function table(cols, rows, { empty = "Nothing to show.", rowAttr } = {}) {
     <tbody>${rows.map((r, i) => `<tr ${rowAttr ? rowAttr(r, i) : ""}>${cols.map((c) => `<td class="${c.num ? "num" : ""}${c.nowrap ? " nowrap" : ""}">${c.html ? c.html(r) : esc(r[c.key] ?? "–")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-function infoTip(text) { return `<span class="info" title="${esc(text)}">i</span>`; }
+function infoTip(text) { return `<span class="fn" title="${esc(text)}">*</span>`; }
 
 function stat(label, value, sub, tip) {
-  return `<div class="card stat"><div class="label">${label}${tip ? infoTip(tip) : ""}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+  return `<div class="kpi"><div class="l">${label}${tip ? infoTip(tip) : ""}</div><div class="v">${value}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
 }
+const kpis = (cells) => `<div class="kpis" style="--n:${cells.length}">${cells.join("")}</div>`;
 
-function baTile(label, a, b, fmtFn, tip) {
-  let d = a != null && b != null ? b - a : null;
-  if (d != null && Math.abs(d) < 0.0005) d = 0;
-  return `<div class="card ba"><div class="label">${label}${tip ? " " + infoTip(tip) : ""}</div>
-    <div class="ba-row"><span class="from">${fmtFn(a)}</span><span class="arrow">→</span><span class="to">${fmtFn(b)}</span></div>
-    <div class="delta">${d == null ? "&nbsp;" : d === 0 ? "no change" : `change ${d > 0 ? "+" : ""}${fmtFn === pct ? (100 * d).toFixed(1) + " pts" : fmtFn === int ? d : d.toFixed(2)}`}</div></div>`;
+// before -> after metrics as one compact table; the change column is signed and colored
+function compareTable(rows) {
+  const change = (a, b, f) => {
+    let d = a != null && b != null ? b - a : null;
+    if (d != null && Math.abs(d) < 0.0005) d = 0;
+    if (d == null) return `<span class="muted">–</span>`;
+    if (d === 0) return `<span class="muted">unch.</span>`;
+    const txt = f === pct ? `${(100 * d).toFixed(1)} pts` : f === int ? `${Math.abs(d)}` : Math.abs(d).toFixed(2);
+    return `<span class="${tone(d)}">${d > 0 ? "▲" : "▼"} ${f === pct ? (d > 0 ? "+" : "") + txt : txt}</span>`;
+  };
+  return `<div class="table-wrap"><table class="cmp"><thead><tr><th>Metric</th><th class="num"><span class="vchip">Before</span></th>
+    <th class="num"><span class="vchip b">After</span></th><th class="num">Change</th></tr></thead><tbody>
+    ${rows.map(([label, a, b, f, tip]) => `<tr><td>${label}${tip ? " " + infoTip(tip) : ""}</td><td class="num">${f(a)}</td>
+      <td class="num"><b>${f(b)}</b></td><td class="num">${change(a, b, f)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 // ------------------------------------------------------------------ charts (Vega-Lite)
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 function vlConfig() {
-  const text2 = css("--text-2"), muted = css("--muted"), border = css("--border");
+  const text2 = css("--text-2"), muted = css("--muted"), border = css("--border"), strong = css("--border-strong");
   return {
     background: null, font: css("--font"), view: { stroke: null },
-    axis: { labelColor: muted, titleColor: muted, gridColor: border, domain: false, tickColor: border, labelFontSize: 12,
-      titleFontSize: 12, titleFontWeight: 600, labelPadding: 6 },
-    legend: { labelColor: text2, titleColor: muted, labelFontSize: 13, symbolType: "circle", orient: "top", labelLimit: 360 },
+    axis: { labelColor: muted, titleColor: muted, gridColor: border, domain: true, domainColor: css("--rule"),
+      tickColor: strong, tickSize: 4, labelFontSize: 11, titleFontSize: 10.5, titleFontWeight: 600, labelPadding: 5 },
+    axisY: { domain: false, ticks: false },
+    legend: { labelColor: text2, titleColor: muted, labelFontSize: 11.5, symbolType: "square", symbolSize: 80, orient: "top",
+      direction: "horizontal", labelLimit: 360, offset: 10 },
     text: { color: text2 }, header: { labelColor: text2 },
   };
 }
@@ -145,15 +149,15 @@ function funnelSpec(f, a, b) {
   return {
     data: { values: rows }, height: 210,
     encoding: {
-      y: { field: "gate", type: "nominal", sort: order, title: null, axis: { labelFontSize: 13, labelColor: css("--text-2") } },
+      y: { field: "gate", type: "nominal", sort: order, title: null, axis: { labelFontSize: 12, labelColor: css("--text-2") } },
       yOffset: { field: "variant", sort: [vname(a), vname(b)] },
       x: { field: "pairs", type: "quantitative", title: "Pairs that get through this gate", axis: { tickMinStep: 1, format: "d" } },
       color: { field: "variant", type: "nominal", title: null, scale: AB(a, b), sort: [vname(a), vname(b)] },
       tooltip: [{ field: "variant", title: "Version" }, { field: "gate", title: "Gate" }, { field: "pairs", title: "Pairs" }],
     },
     layer: [
-      { mark: { type: "bar", cornerRadiusEnd: 4, height: { band: 0.78 } } },
-      { mark: { type: "text", align: "left", dx: 6, fontSize: 12.5, fontWeight: 700 }, encoding: { text: { field: "pairs" }, color: { value: css("--text-2") } } },
+      { mark: { type: "bar", height: { band: 0.8 } } },
+      { mark: { type: "text", align: "left", dx: 5, fontSize: 11, fontWeight: 700, font: css("--mono") },encoding: { text: { field: "pairs" }, color: { value: css("--text-2") } } },
     ],
   };
 }
@@ -169,7 +173,7 @@ function zSpecs(rows, issues, a, b) {
     height: 290,
     layer: [
       { data: { values: [{ y: -2 }, { y: 2 }] }, mark: { type: "rule", strokeDash: [4, 4], color: css("--muted"), opacity: 0.7 }, encoding: { y: { field: "y", type: "quantitative" } } },
-      { data: { values: data }, mark: { type: "line", strokeWidth: 2, interpolate: "monotone" },
+      { data: { values: data }, mark: { type: "line", strokeWidth: 1.5 },
         encoding: { x, y: { field: "z", type: "quantitative", title: "z-score of the price gap" }, color } },
       { data: { values: data }, mark: { type: "rule", color: css("--muted") }, params: [hover],
         encoding: { x, opacity: { condition: { param: "hover", empty: false, value: 0.8 }, value: 0 },
@@ -184,12 +188,12 @@ function zSpecs(rows, issues, a, b) {
     zchart.layer.push(
       { data: { values: marks }, mark: { type: "rule", color: css("--critical"), strokeWidth: 2, strokeDash: [3, 3] },
         encoding: { x: { field: "date", type: "temporal" }, tooltip: [{ field: "date", title: "Date" }, { field: "what", title: "Data issue" }] } },
-      { data: { values: marks }, mark: { type: "text", align: "left", dx: 5, dy: 2, baseline: "top", color: css("--critical"), fontWeight: 700, fontSize: 12 },
+      { data: { values: marks }, mark: { type: "text", align: "left", dx: 4, dy: 2, baseline: "top", color: css("--critical"), fontWeight: 700, fontSize: 10.5, font: css("--mono") },
         encoding: { x: { field: "date", type: "temporal" }, y: { value: 2 }, text: { field: "ticker" } } });
   }
   const pos = {
     height: 90, data: { values: rows.map((r) => ({ ...r, variant: vname(r.variant_id) })) },
-    mark: { type: "line", strokeWidth: 2, interpolate: "step-after" },
+    mark: { type: "line", strokeWidth: 1.5, interpolate: "step-after" },
     encoding: { x, color: { ...color, legend: null },
       y: { field: "position", type: "quantitative", title: "Position", scale: { domain: [-1.3, 1.3] },
         axis: { values: [-1, 0, 1], labelExpr: "datum.value == 1 ? 'long' : datum.value == -1 ? 'short' : 'flat'" } },
@@ -200,8 +204,8 @@ function zSpecs(rows, issues, a, b) {
 
 async function closeup(container, pair, a, b) {
   container.innerHTML = `<div class="card chart-card"><div class="chart" id="zc"></div><div class="chart" id="pc"></div>
-    <p class="chart-note">Grey dashed lines at ±2: a trade opens when the line crosses them. Red dashed lines: data issues on either stock.
-    Lower panel: the position held (long or short the gap, or flat). Where only one color shows, the two versions are identical and the lines overlap.</p></div>`;
+    <p class="chart-note">Dashed grey at ±2: entry thresholds. Dashed red: data issues on either leg.
+    Lower panel: position held (long / short the spread, or flat). Where one color shows, both versions are identical.</p></div>`;
   const z = await api("zscore", { pair, a, b });
   if (!z.rows.length) { container.innerHTML = `<div class="table-wrap"><div class="empty">No trading signal for this pair.</div></div>`; return; }
   const { zchart, pos } = zSpecs(z.rows, z.issues, a, b);
@@ -209,57 +213,95 @@ async function closeup(container, pair, a, b) {
   await draw(container.querySelector("#pc"), pos);
 }
 
-// ------------------------------------------------------------------ page: start here
+// ------------------------------------------------------------------ shared: pipeline step status
+function stepState(s) {
+  if (s.bad || s.critical) return ["var(--critical)", "critical", "Attention"];
+  if (s.major) return ["var(--serious)", "major", "Issues caught"];
+  if (s.minor) return ["var(--warning)", "minor", "Issues caught"];
+  if (s.runs) return ["var(--good)", "t-ok", "Healthy"];
+  return ["var(--border-strong)", "", "Not run"];
+}
+const CONTROL = { split: "Split adjustment", ticker: "Ticker mapping (SCD2)", gaps: "Gap fill + DQ exclusions",
+  survivorship: "Point-in-time universe", source: "Second-source cross-check", hero: "All controls" };
+const materiality = (c) => (c.flipped >= 3 ? ["critical", "High"] : c.flipped > 0 ? ["major", "Medium"] : c.affected > 0 ? ["minor", "Low"] : ["", "None"]);
+const share = (x, d = 0) => (x == null || Number.isNaN(x) ? "–" : `${(100 * x).toFixed(d)}%`);
+
+// ------------------------------------------------------------------ page: summary
 async function pageHome() {
-  const o = await api("overview");
   const sc = state.meta.scenarios;
+  const hasHero = sc.some((s) => s.scenario_id === "hero");
+  const [o, h, p] = await Promise.all([
+    api("overview"),
+    hasHero ? api("story", { scenario: "hero" }) : Promise.resolve(null),
+    api("pipeline", { latest: true }).catch(() => null),
+  ]);
+  const A = h?.stats.a, B = h?.stats.b, k = p?.kpis;
+  const dS = A?.sharpe != null && B?.sharpe != null ? B.sharpe - A.sharpe : null;
+  const edgeGone = A?.sharpe > 0 && B?.sharpe != null && B.sharpe <= 0;
+  const atRisk = o.pairs ? o.flipped / o.pairs : null;
+
+  const take = [];
+  if (dS != null) take.push(`Avg. Sharpe of traded pairs moves from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b> once all data controls apply${edgeGone
+    ? `; <b class="dn">the uncontrolled edge does not survive</b>.` : A.sharpe > 0 ? ` (${share(dS / A.sharpe)}).` : "."}`);
+  take.push(`<b>${o.flipped} of ${o.pairs}</b> pairs (${share(atRisk)}) change trade decision depending on data handling.`);
+  take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> runs failed or blocked` : "no failed runs"}` : ""}.`);
+
+  const risks = sc.filter((s) => s.scenario_id !== "hero")
+    .map((s) => ({ ...s, c: o.scenarios[s.scenario_id] || { affected: 0, flipped: 0 } }))
+    .sort((x, y) => y.c.flipped - x.c.flipped || y.c.affected - x.c.affected);
+  const sources = [...new Set(state.meta.variants.map((v) => v.source).filter(Boolean))];
+
   $app().innerHTML = `
-    ${header({
-      eyebrow: "Data platform · pairs trading",
-      title: "Bad data, bad conclusions.",
-      lead: "PairLake runs the same pairs-trading research on several versions of the same stock prices. <b>It shows which data problems change the result, and what the pipeline did to catch them.</b>",
-      label: "Where to start",
-      steps: [
-        `<b>Scenario stories</b>: one real data problem at a time (a stock split, a ticker change, a failed bank), with the result before and after the fix.`,
-        `<b>Pipeline &amp; issues</b>: every pipeline run and every failed data check, where it was caught and what was done.`,
-        `<b>Pair lookup</b>: pick two stocks and trace their verdict through every version of the data.`,
-      ],
-    })}
-    <div class="grid g4">
-      ${stat("Versions of the data", o.variants, "same prices, different fixes", "No fixes · split-adjusted · fully cleaned · + delisted stocks · other source")}
-      ${stat("Stock pairs tested", o.pairs, "every same-sector pair")}
-      ${stat("Data issues caught", int(o.issues), `${o.critical} critical`, "Failed data-quality checks, one per stock and date range")}
-      ${stat("Pairs whose verdict flips", o.flipped, "because of a data issue", "Pass in one version and fail in another, or profit turns into loss")}
-    </div>
+    ${header({ crumb: "Summary", title: "Research data integrity", lead: "Effect of data controls on the pairs research book." })}
+    ${panel("Key takeaways", `<div class="answer"><ul class="bl">${take.map((b) => `<li>${b}</li>`).join("")}</ul></div>`,
+      hasHero ? `<a href="#/stories/hero">Full impact analysis</a>` : "")}
+    <div style="margin-top:22px">${kpis([
+      stat("Avg. Sharpe, uncontrolled", A ? fmt(A.sharpe) : "–", "naive vendor feed"),
+      stat("Avg. Sharpe, controlled", B ? fmt(B.sharpe) : "–", dS != null ? `<span class="${tone(dS)}">Δ ${signed(dS)}</span>` : ""),
+      stat("Decisions at risk", `${o.flipped}<span class="muted" style="font-size:16px;font-weight:500"> / ${o.pairs}</span>`, `${share(atRisk)} of pairs`,
+        "Pair reaches a different gate, or its backtest changes sign, between data versions"),
+      stat("Pairs traded", B ? int(B.traded) : "–", A ? `${int(A.traded)} uncontrolled` : ""),
+      stat("DQ issues", int(o.issues), `${o.critical} critical`),
+      stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${k.bad} runs failed / blocked</span>` : "0 runs failed") : ""),
+    ])}</div>
 
-    <h2 class="sub-title">The stories</h2>
-    <p class="sub-lead">Each story compares two versions of the data: <span class="vchip a">before</span> the problem is handled and <span class="vchip b">after</span>.</p>
-    <div class="grid g3">
-      ${sc.map((s) => {
-        const c = o.scenarios[s.scenario_id] || { flipped: 0 };
-        return `<a class="card click" href="#/stories/${s.scenario_id}" style="color:inherit;text-decoration:none;display:flex;flex-direction:column">
-          <h3>${esc(SCENARIO[s.scenario_id] || s.title)}</h3>
-          <p style="flex:1">${esc(s.story)}</p>
-          <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px"><span class="vchip a">${esc(vname(s.before_variant))}</span><span class="vchip b">${esc(vname(s.after_variant))}</span></div>
-          <div class="card-foot"><span><b>${plural(c.flipped, "pair")}</b> change verdict</span><span class="go">Read →</span></div>
-        </a>`;
-      }).join("")}
-    </div>
-
-    <h2 class="sub-title">What is this tool?</h2>
-    <div class="grid g2">
-      <div class="card"><h3>An internal data-platform tool</h3><p>For data engineers and quant researchers. Every day it loads stock prices, checks them, cleans them in several ways and runs the same research on each version. Every result carries its data version and run id, so the platform can say <i>why</i> two results differ, which a notebook cannot.</p></div>
-      <div class="card"><h3>Pairs trading in one paragraph</h3><p>Two stocks that usually move together have a price gap that swings around its average. When the gap is unusually wide, bet that it closes: buy the cheap one, sell the expensive one. Bad prices (an unadjusted split, a dead stock still quoted) create fake gaps and fake profits.</p></div>
+    <div class="grid g-main" style="margin-top:28px">
+      <div class="section" style="margin-top:0">${section(1, "Data risk register", "", `${risks.length} risk types`)}
+        ${table([
+          { label: "Risk", html: (r) => `<b>${esc(SCENARIO[r.scenario_id] || r.title)}</b>` },
+          { label: "Control", html: (r) => esc(CONTROL[r.scenario_id] || "–") },
+          { label: "Pairs exposed", html: (r) => int(r.c.affected), num: true },
+          { label: "Decisions changed", html: (r) => `<b>${int(r.c.flipped)}</b>`, num: true },
+          { label: "Hit rate", html: (r) => (r.c.affected ? share(r.c.flipped / r.c.affected) : "–"), num: true },
+          { label: "Materiality", html: (r) => { const [c, l] = materiality(r.c); return tag(c, l); } },
+        ], risks, { rowAttr: (r) => `class="rowlink" data-go="#/stories/${r.scenario_id}" title="Open impact analysis"` })}
+        <p class="table-note">Note: Exposed = formation or test window overlaps a logged issue on either leg. Changed = different gate reached, or backtest sign flips, with the control applied. Hit rate = changed / exposed. Select a row for the impact analysis.</p>
+      </div>
+      <div class="stack">
+        ${p ? `<div class="section" style="margin-top:0">${section(2, "Pipeline status", "", `<a href="#/pipeline">Data quality</a>`)}
+          ${table([
+            { label: "Step", html: (s) => { const [n, name] = STEPS[s.id] || ["", s.id]; return `<span class="muted">${n}</span>&nbsp; ${esc(name)}`; } },
+            { label: "Runs", html: (s) => int(s.runs), num: true },
+            { label: "Status", html: (s) => { const [, c, w] = stepState(s); return tag(c, w); } },
+          ], p.steps)}</div>` : ""}
+        ${panel("Coverage", `<div class="panel-body"><dl class="kv" style="margin:0">
+          <dt>Universe</dt><dd>${o.pairs} same-sector pairs</dd>
+          <dt>Data versions</dt><dd>${o.variants}</dd>
+          <dt>Price sources</dt><dd>${esc(sources.join(", ") || "–")}</dd>
+          <dt>As of</dt><dd>${esc((state.meta.refreshed_at || "").slice(0, 16).replace("T", " "))} UTC</dd>
+          <dt>Metadata</dt><dd>${state.meta.meta_live ? "Live (PostgreSQL)" : "Snapshot"}</dd>
+        </dl></div>`)}
+      </div>
     </div>
     ${foot()}`;
 }
 
 function foot() {
   const m = state.meta;
-  return `<div class="foot">Data: ${m.source === "demo" ? "demo (mock pair results)" : "warehouse"} · summaries refreshed ${esc((m.refreshed_at || "").slice(0, 16).replace("T", " "))} UTC · meta ${m.meta_live ? "live from PostgreSQL" : "snapshot"}</div>`;
+  return `<div class="foot">Source: PairLake warehouse summary tables, as of ${esc((m.refreshed_at || "").slice(0, 16).replace("T", " "))} UTC. Every figure is tagged with its data version and run id.${m.source === "demo" ? "<br>Demo environment: pair results are synthetic until the pairs jobs (#39–#43) deliver; pipeline and DQ code are production." : ""}</div>`;
 }
 
-// ------------------------------------------------------------------ page: stories
+// ------------------------------------------------------------------ page: impact analysis
 async function pageStories(id) {
   const scs = state.meta.scenarios;
   if (!id || !scs.find((s) => s.scenario_id === id)) { location.replace(`#/stories/${scs[0].scenario_id}`); return; }
@@ -268,86 +310,85 @@ async function pageStories(id) {
   const s = d.scenario, A = d.stats.a, B = d.stats.b, a = d.a, b = d.b;
   const desc = Object.fromEntries(state.meta.variants.map((v) => [v.variant_id, v.description]));
 
-  // answer paragraph
-  const parts = [`<b>${plural(d.n_flip, "pair")}</b> change${d.n_flip === 1 ? "s" : ""} verdict between the two versions${d.touched ? ` (${d.touched} pairs were touched by a logged data issue)` : ""}.`];
-  if (A.traded !== B.traded) parts.push(`Pairs that make it to trading: <b>${A.traded} → ${B.traded}</b>.`);
-  if (A.sharpe != null && B.sharpe != null) parts.push(`The average Sharpe of the traded pairs ${B.sharpe < A.sharpe ? "drops" : "rises"} from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b>.`);
+  const parts = [`<b>${plural(d.n_flip, "pair")}</b> change${d.n_flip === 1 ? "s" : ""} trade decision between the two versions${d.touched ? ` (${d.touched} pairs exposed to a logged data issue)` : ""}.`];
+  if (A.traded !== B.traded) parts.push(`Pairs reaching trading: <b>${A.traded} → ${B.traded}</b>.`);
+  if (A.sharpe != null && B.sharpe != null) parts.push(`Average Sharpe of traded pairs ${B.sharpe < A.sharpe ? "falls" : "rises"} from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b>.`);
   const big = d.moved[0];
-  if (big && Math.abs(big.d_sharpe) > 0.2) parts.push(`Biggest silent change: <b>${esc(big.pair_id)}</b>, Sharpe ${fmt(big.sharpe_a)} → ${fmt(big.sharpe_b)}, return ${pct(big.total_return_a)} → ${pct(big.total_return_b)}.`);
+  if (big && Math.abs(big.d_sharpe) > 0.2) parts.push(`Largest silent change: <b class="mono">${esc(big.pair_id)}</b>, Sharpe ${fmt(big.sharpe_a)} → ${fmt(big.sharpe_b)}, return ${pct(big.total_return_a)} → ${pct(big.total_return_b)}.`);
 
-  const causes = (r) => r.causes.length ? r.causes.map((c) => `<span class="cause">${esc(cname(c.check))} · <b>${esc(c.ticker)}</b> ${esc(c.date)}</span>`).join("") : `<span class="muted">no logged issue</span>`;
-  const verdict = (stage, sh) => `${esc(STAGE[stage] || stage)}${sh != null ? ` <span class="muted">· Sharpe ${fmt(sh)}</span>` : ""}`;
+  const causes = (r) => r.causes.length ? r.causes.map((c) => `<span class="cause">${esc(cname(c.check))} · <b class="mono">${esc(c.ticker)}</b> ${esc(c.date)}</span>`).join("") : `<span class="muted">no logged issue</span>`;
+  const verdict = (stage, sh) => `${esc(STAGE[stage] || stage)}${sh != null ? ` <span class="muted mono">${fmt(sh)}</span>` : ""}`;
 
   $app().innerHTML = `
     ${header({
-      eyebrow: "The story",
-      title: "Scenario stories",
-      lead: "Each story takes one data problem and runs the same research twice: once with the problem left in (<b>before</b>), once with the pipeline's fix (<b>after</b>).",
-      steps: ["Pick a story.", "Read the <b>answer</b>: the result in one paragraph.",
-        "Go down the steps: what went wrong → did it change which pairs pass → which pairs flipped → close-up of one pair."],
+      crumb: "Impact analysis",
+      title: esc(d.custom ? "Custom comparison" : s.title),
+      lead: d.custom ? "Two data versions of your choice, same research code." : esc(s.story),
     })}
     <div class="tabs">${scs.map((x) => `<button class="tab ${x.scenario_id === id ? "on" : ""}" data-go="#/stories/${x.scenario_id}">${esc(SCENARIO[x.scenario_id] || x.scenario_id)}</button>`).join("")}</div>
 
-    <h2 style="font-size:26px;margin-bottom:6px">${esc(d.custom ? "Your own comparison" : s.title)}</h2>
-    ${d.custom ? "" : `<p class="sub-lead" style="max-width:820px">${esc(s.story)}</p>`}
-    <div class="versus">
-      <div class="side a"><div class="who">Before</div><div class="name">${esc(vname(a))}</div><div class="desc">${esc(desc[a] || "")}</div></div>
-      <div class="side b"><div class="who">After</div><div class="name">${esc(vname(b))}</div><div class="desc">${esc(desc[b] || "")}</div></div>
-    </div>
-    <div class="answer"><span class="k">The answer</span>${parts.join(" ")}</div>
-    <div class="grid g4">
-      ${baTile("Pairs traded", A.traded, B.traded, int)}
-      ${baTile("Avg Sharpe of traded pairs", A.sharpe, B.sharpe, fmt, "Return per unit of risk; above 0 = profit")}
-      ${baTile("Median return (traded)", A.ret, B.ret, pct)}
-      ${baTile("Worst single day", A.worst, B.worst, pct, "The biggest one-day loss of any pair")}
+    <div class="grid g-main">
+      ${panel("Summary", `<div class="answer">${parts.join(" ")}</div>
+        <div class="versus">
+          <div class="side a"><div class="who">Before · issue left in</div><div class="name">${esc(vname(a))}</div><div class="desc">${esc(desc[a] || "")}</div></div>
+          <div class="side b"><div class="who">After · control applied</div><div class="name">${esc(vname(b))}</div><div class="desc">${esc(desc[b] || "")}</div></div>
+        </div>`, d.custom ? "" : `Control: ${esc(CONTROL[id] || "–")}`)}
+      ${panel("Headline metrics", compareTable([
+        ["Pairs traded", A.traded, B.traded, int],
+        ["Avg Sharpe, traded", A.sharpe, B.sharpe, fmt, "Return per unit of risk; above 0 = profit"],
+        ["Median return, traded", A.ret, B.ret, pct],
+        ["Worst single day", A.worst, B.worst, pct, "Largest one-day loss of any pair"],
+      ]))}
     </div>
 
-    <div class="section">${section(1, "What went wrong in the data", "The data-quality checks that fired: which stock, which date, and what the pipeline did in each version.")}
+    <div class="section">${section(1, "Issues detected", "Data-quality checks that fired, and how the pipeline handled each one in the two versions.", `${d.issues.length} issues`)}
       ${table([
-        { label: "Stock", html: (r) => `<b>${esc(r.ticker)}</b>` },
-        { label: "Problem", html: (r) => esc(cname(r.check_name)) },
-        { label: "Date", nowrap: true, html: (r) => esc(r.date_from === r.date_to || !r.date_to ? r.date_from : `${r.date_from} → ${r.date_to}`) },
-        { label: "Before: pipeline did", html: (r) => actBadge(r.action) },
-        { label: "After: pipeline did", html: (r) => r.after_action ? `${actBadge(r.after_action)}${r.after_check ? ` <span class="muted">(${esc(cname(r.after_check).toLowerCase())})</span>` : ""}` : `<span class="badge good">✅ not an issue</span>` },
-        { label: "Pairs affected", key: "pairs", num: true },
-        { label: "Verdicts changed", key: "flips", num: true },
+        { label: "Ticker", html: (r) => `<span class="tk">${esc(r.ticker)}</span>` },
+        { label: "Check", html: (r) => esc(cname(r.check_name)) },
+        { label: "Date", nowrap: true, html: (r) => `<span class="mono">${esc(r.date_from === r.date_to || !r.date_to ? r.date_from : `${r.date_from} → ${r.date_to}`)}</span>` },
+        { label: "Before", html: (r) => actBadge(r.action) },
+        { label: "After", html: (r) => r.after_action ? `${actBadge(r.after_action)}${r.after_check ? ` <span class="muted">(${esc(cname(r.after_check).toLowerCase())})</span>` : ""}` : tag("t-ok", "Resolved") },
+        { label: "Pairs exposed", key: "pairs", num: true },
+        { label: "Decisions changed", key: "flips", num: true },
       ], d.issues, { empty: "No data issue was logged for this comparison." })}
-      <p class="table-note">⚠️ only warned = the bad data was used · 🔧 fixed = corrected automatically · 🧪 quarantined = rows moved aside · ⛔ blocked = the load stopped.</p>
     </div>
 
-    <div class="section">${section(2, "Did it change which pairs pass?", `All ${A.pairs === B.pairs ? A.pairs : `${A.pairs} / ${B.pairs}`} same-sector pairs go through three more gates. A gap between the blue and the orange bar means the data problem changed the screening.`)}
+    <div class="section">${section(2, "Screening funnel", `All ${A.pairs === B.pairs ? A.pairs : `${A.pairs} / ${B.pairs}`} same-sector pairs through the correlation, cointegration and trading gates. A gap between the bars is screening driven by data, not by the market.`)}
       <div class="card chart-card"><div class="chart" id="funnel"></div></div>
     </div>
 
-    <div class="section">${section(3, "Which pairs changed verdict, and why", "A verdict changes when a pair stops at a different gate, or its backtest turns from profit to loss. <b>Caused by</b> links each change to the data issue behind it. Click a pair to open it.")}
-      <div class="subtabs"><button class="subtab on" data-sub="flips">Verdict changed (${d.flips.length})</button><button class="subtab" data-sub="moved">Same verdict, different profit (${d.moved.length})</button></div>
+    <div class="section">${section(3, "Decision changes", "Pairs that stop at a different gate or change backtest sign, with the data issue behind each change. Select a row to open the pair.")}
+      <div class="subtabs"><button class="subtab on" data-sub="flips">Decision changed (${d.flips.length})</button><button class="subtab" data-sub="moved">Same decision, different P&amp;L (${d.moved.length})</button></div>
       <div id="sub-flips">${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
         { label: "Before", html: (r) => verdict(r.stage_a, r.sharpe_a) },
         { label: "After", html: (r) => verdict(r.stage_b, r.sharpe_b) },
-        { label: "Caused by", html: causes },
-      ], d.flips, { empty: "No pair changes verdict between these two versions.", rowAttr: (r) => `class="rowlink" data-go="#/pair/${encodeURIComponent(r.pair_id)}"` })}</div>
+        { label: "Root cause", html: causes },
+      ], d.flips, { empty: "No pair changes decision between these two versions.", rowAttr: (r) => `class="rowlink" data-go="#/pair/${encodeURIComponent(r.pair_id)}"` })}</div>
       <div id="sub-moved" hidden>${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
-        { label: "Sharpe", html: (r) => `<span style="color:var(--a)">${fmt(r.sharpe_a)}</span> → <span style="color:var(--b)"><b>${fmt(r.sharpe_b)}</b></span>` },
-        { label: "Return", html: (r) => `<span style="color:var(--a)">${pct(r.total_return_a)}</span> → <span style="color:var(--b)"><b>${pct(r.total_return_b)}</b></span>` },
-        { label: "Caused by", html: causes },
+        { label: "Sharpe before", html: (r) => fmt(r.sharpe_a), num: true },
+        { label: "Sharpe after", html: (r) => `<b>${fmt(r.sharpe_b)}</b>`, num: true },
+        { label: "Δ Sharpe", html: (r) => `<span class="${tone(r.sharpe_b - r.sharpe_a)}">${signed(r.sharpe_b - r.sharpe_a)}</span>`, num: true },
+        { label: "Return before", html: (r) => pct(r.total_return_a), num: true },
+        { label: "Return after", html: (r) => `<b>${pct(r.total_return_b)}</b>`, num: true },
+        { label: "Root cause", html: causes },
       ], d.moved, { empty: "None.", rowAttr: (r) => `class="rowlink" data-go="#/pair/${encodeURIComponent(r.pair_id)}"` })}</div>
     </div>
 
-    <div class="section">${section(4, "Close-up: one pair", "The trading signal of one pair in both versions. Look for where the lines split, usually right at a red data-issue line.")}
+    <div class="section">${section(4, "Signal comparison", "Spread z-score of one affected pair in both versions. Divergence usually starts at a data-issue marker.")}
       ${d.closeup.length ? `<div class="controls">
           <label class="field">Pair<select id="cu-pair">${d.closeup.map((p) => `<option>${esc(p)}</option>`).join("")}</select></label>
-          <button class="btn" id="cu-open">Open in pair lookup →</button></div><div id="cu"></div>`
-        : `<div class="table-wrap"><div class="empty">None of the changed pairs was traded in either version, so there is no signal to show.</div></div>`}
+          <button class="btn" id="cu-open">Open in pair explorer →</button></div><div id="cu"></div>`
+        : `<div class="empty">None of the changed pairs was traded in either version, so there is no signal to compare.</div>`}
     </div>
 
     <div class="section">
       <details ${d.custom ? "open" : ""}><summary>Compare any two data versions</summary>
-        <div class="controls" style="margin-top:10px">
+        <div class="controls" style="padding-bottom:12px">
           <label class="field">Before<select id="cx-a">${state.meta.variants.map((v) => `<option value="${v.variant_id}" ${v.variant_id === a ? "selected" : ""}>${esc(vname(v.variant_id))}</option>`).join("")}</select></label>
           <label class="field">After<select id="cx-b">${state.meta.variants.map((v) => `<option value="${v.variant_id}" ${v.variant_id === b ? "selected" : ""}>${esc(vname(v.variant_id))}</option>`).join("")}</select></label>
-          <button class="btn primary" id="cx-go">Compare</button>${d.custom ? `<button class="btn" id="cx-reset">Back to the story</button>` : ""}
+          <button class="btn primary" id="cx-go">Compare</button>${d.custom ? `<button class="btn" id="cx-reset">Back to preset</button>` : ""}
         </div></details>
     </div>
     ${foot()}`;
@@ -373,82 +414,81 @@ async function pageStories(id) {
   document.getElementById("cx-reset")?.addEventListener("click", () => { state.custom = null; route(); });
 }
 
-// ------------------------------------------------------------------ page: pipeline
+// ------------------------------------------------------------------ page: data quality operations
 async function pagePipeline() {
   const f = state.pipe || (state.pipe = { variant: "", run_day: "", latest: true });
   const d = await api("pipeline", { variant: f.variant, run_day: f.run_day, latest: f.latest });
-  if (!d.kpis) { $app().innerHTML = header({ title: "Pipeline & issues", lead: "No pipeline runs logged yet." }); return; }
+  if (!d.kpis) { $app().innerHTML = header({ crumb: "Operations", title: "Data quality operations", lead: "No pipeline runs logged yet." }); return; }
   const k = d.kpis;
   const listIssues = d.issues.filter((r) => (!f.sev || r.severity === f.sev) && (!f.flipOnly || r.verdict_changes > 0));
-  const shownIssues = f.all ? listIssues : listIssues.slice(0, 12);
-  const stateOf = (s) => s.bad || s.critical ? ["var(--critical)", "needs attention"] : s.major ? ["var(--serious)", "issues caught"]
-    : s.minor ? ["var(--warning)", "issues caught"] : s.runs ? ["var(--good)", "clean"] : ["var(--border-strong)", "not run"];
+  const shownIssues = f.all ? listIssues : listIssues.slice(0, 15);
+  const sevLine = SEVS.filter((s) => k.by_severity[s]).map((s) => `${k.by_severity[s]} ${s}`).join(" · ");
+  const runTag = (st) => st === "success" ? tag("t-ok", "Success") : st === "blocked" ? tag("t-block", "Blocked") : st === "failed" ? tag("t-failed", "Failed") : tag("", esc(st));
 
   $app().innerHTML = `
     ${header({
-      eyebrow: "Tools",
-      title: "Pipeline &amp; issues",
-      lead: "Every pipeline run and every failed data-quality check: <b>what went wrong, where it was caught, and what the pipeline did about it.</b>",
-      steps: ["Check the <b>health numbers</b>: did anything fail or get blocked?", "<b>Pipeline map</b>: which step caught the problems.",
-        "<b>Issue list</b>: click a row for details and the pairs it affected.", "At the bottom: pass rate per layer and the run history."],
+      crumb: "Operations",
+      title: "Data quality operations",
+      lead: "Every pipeline run and every failed data-quality check: where it was caught, how it was handled, and which research results it touched.",
     })}
-    <div class="controls">
+    <div class="toolbar">
       <label class="field">Data version<select id="f-var"><option value="">All versions</option>${d.filters.variants.map((v) => `<option value="${v}" ${v === f.variant ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
       <label class="field">Run day<select id="f-day"><option value="">All days</option>${d.filters.days.map((x) => `<option ${x === f.run_day ? "selected" : ""}>${x}</option>`).join("")}</select></label>
-      <label class="toggle"><input type="checkbox" id="f-latest" ${f.latest ? "checked" : ""}> Only the latest run of each task ${infoTip("Hides retries and older daily runs, so each problem shows up once")}</label>
-      <span class="muted" style="margin-left:auto;padding-bottom:8px;font-size:13px">Meta ${d.live ? "● live from PostgreSQL" : "○ snapshot"}</span>
+      <label class="toggle"><input type="checkbox" id="f-latest" ${f.latest ? "checked" : ""}> Latest run per task only ${infoTip("Hides retries and older daily runs, so each problem shows up once")}</label>
+      <span class="muted" style="margin-left:auto;padding-bottom:6px;font-size:11.5px">Metadata ${d.live ? "PostgreSQL, live" : "snapshot"}</span>
     </div>
-    <div class="grid g4">
-      ${stat("Task runs", int(k.runs))}
-      ${stat("Failed or blocked", k.bad, k.latest_problem ? "details below the numbers" : "none", "Failed = the task crashed. Blocked = a critical check stopped the load on purpose.")}
-      ${stat("Open data issues", k.issues, Object.entries(k.by_severity).filter(([, n]) => n).map(([s, n]) => `${SEV[s]} ${n} ${s}`).join(" · "))}
-      ${stat("Rows quarantined", int(k.quarantined), "moved aside instead of used")}
-    </div>
-    ${k.latest_problem ? `<p class="table-note">Latest problem run: ${k.latest_problem.status === "blocked" ? "⛔ blocked" : "❌ failed"} <code>${esc(k.latest_problem.task_id)}</code>: ${esc(k.latest_problem.error || "no message")}</p>` : ""}
+    ${kpis([
+      stat("Task runs", int(k.runs)),
+      stat("Failed / blocked", k.bad ? `<span class="dn">${k.bad}</span>` : "0", k.latest_problem ? `latest: <code>${esc(k.latest_problem.task_id)}</code>` : "none",
+        "Failed = the task crashed. Blocked = a critical check stopped the load on purpose."),
+      stat("Open data issues", int(k.issues), sevLine),
+      stat("Rows quarantined", int(k.quarantined), "held back from research"),
+    ])}
+    ${k.latest_problem ? `<p class="table-note">Latest problem run: ${runTag(k.latest_problem.status)} <code>${esc(k.latest_problem.task_id)}</code> ${esc(k.latest_problem.error || "no message")}</p>` : ""}
 
-    <div class="section">${section(1, "Pipeline map: where problems were caught", "The daily pipeline, step 1 to 8. Each card shows how often the step ran and which data issues it caught.")}
+    <div class="section">${section(1, "Pipeline map", "Daily pipeline, steps 1–8: run count and the data issues each step caught.")}
       <div class="steps">${d.steps.map((s) => {
-        const [color, word] = stateOf(s); const [n, name] = STEPS[s.id] || ["", s.id];
-        const bs = [s.bad ? `<span class="badge critical">⛔ ${s.bad} failed/blocked</span>` : "",
-          ...["critical", "major", "minor"].map((v) => (s[v] ? `<span class="badge ${v}">${SEV[v]} ${s[v]} ${v}</span>` : ""))].join("");
-        return `<div class="step" style="--state:${color}"><div class="k">Step ${n}</div><div class="t">${esc(name)}</div><div class="m">${plural(s.runs, "run")} · ${word}</div>${bs ? `<div class="bs">${bs}</div>` : ""}</div>`;
+        const [color, , word] = stepState(s); const [n, name] = STEPS[s.id] || ["", s.id];
+        const bs = [s.bad ? tag("t-block", `${s.bad} failed/blocked`) : "",
+          ...SEVS.map((v) => (s[v] ? tag(`sev ${v}`, `${s[v]} ${v}`) : ""))].join("");
+        return `<div class="step" style="--state:${color}"><div class="k">STEP ${n}</div><div class="t">${esc(name)}</div><div class="m">${plural(s.runs, "run")} · ${word}</div>${bs ? `<div class="bs">${bs}</div>` : ""}</div>`;
       }).join("")}</div>
-      <div class="legend"><span><i style="background:var(--critical)"></i>needs attention</span><span><i style="background:var(--serious)"></i>major issues</span><span><i style="background:var(--warning)"></i>minor issues</span><span><i style="background:var(--good)"></i>clean</span></div>
+      <div class="legend"><span><i style="background:var(--critical)"></i>attention</span><span><i style="background:var(--serious)"></i>major issues</span><span><i style="background:var(--warning)"></i>minor issues</span><span><i style="background:var(--good)"></i>healthy</span></div>
     </div>
 
-    <div class="section">${section(2, "Issue list", "Each row is one failed check on one stock and date range, most severe first. <b>Click a row</b> to see what failed and which pairs it affected.")}
+    <div class="section">${section(2, "Issue log", "One row per failed check on one ticker and date range, most severe first. Select a row for detail and affected pairs.", `${listIssues.length} shown of ${d.issues.length}`)}
       <div class="controls" style="align-items:center">
-        <div class="chips">${[["", `All (${d.issues.length})`], ...["critical", "major", "minor"].map((s) => [s, `${SEV[s]} ${s} (${d.issues.filter((r) => r.severity === s).length})`])]
+        <div class="chips">${[["", `All ${d.issues.length}`], ...SEVS.map((s) => [s, `${s[0].toUpperCase() + s.slice(1)} ${d.issues.filter((r) => r.severity === s).length}`])]
           .map(([s, l]) => `<button class="tab ${f.sev === s || (!f.sev && !s) ? "on" : ""}" data-sev="${s}">${l}</button>`).join("")}</div>
-        <label class="toggle" style="padding:0"><input type="checkbox" id="f-flip" ${f.flipOnly ? "checked" : ""}> Only issues that changed a verdict</label>
+        <label class="toggle" style="padding:0"><input type="checkbox" id="f-flip" ${f.flipOnly ? "checked" : ""}> Only issues that changed a decision</label>
       </div>
       ${table([
         { label: "Severity", html: (r) => sevBadge(r.severity) },
-        { label: "Problem", html: (r) => esc(cname(r.check_name)) },
-        { label: "Stock", html: (r) => r.ticker ? `<b>${esc(r.ticker)}</b>` : `<span class="muted">whole dataset</span>` },
-        { label: "Date", nowrap: true, html: (r) => esc(r.date_from || "–") },
-        { label: "Pipeline did", html: (r) => actBadge(r.action) },
+        { label: "Check", html: (r) => esc(cname(r.check_name)) },
+        { label: "Ticker", html: (r) => r.ticker ? `<span class="tk">${esc(r.ticker)}</span>` : `<span class="muted">whole dataset</span>` },
+        { label: "Date", nowrap: true, html: (r) => `<span class="mono">${esc(r.date_from || "–")}</span>` },
+        { label: "Handling", html: (r) => actBadge(r.action) },
         { label: "Data version", html: (r) => r.variant_id ? esc(vname(r.variant_id)) : `<span class="muted">all (raw)</span>` },
-        { label: "Pairs affected", key: "affected_pairs", num: true },
-        { label: "Verdicts changed", key: "verdict_changes", num: true },
+        { label: "Pairs exposed", key: "affected_pairs", num: true },
+        { label: "Decisions changed", key: "verdict_changes", num: true },
       ], shownIssues, { empty: "No failed checks match.", rowAttr: (r) => `class="rowlink" data-issue="${r.issue_id}"` })}
-      ${listIssues.length > shownIssues.length ? `<div style="text-align:center;margin-top:12px"><button class="btn" id="show-all">Show all ${listIssues.length} issues</button></div>` : ""}
+      ${listIssues.length > shownIssues.length ? `<div style="text-align:center;padding:10px;border-top:1px solid var(--border)"><button class="btn" id="show-all">Show all ${listIssues.length} issues</button></div>` : ""}
       <div id="issue-detail"></div>
     </div>
 
-    <div class="section">${section(3, "Trends and history", "How healthy each layer is over time, and the log of every run.")}
-      <div class="subtabs"><button class="subtab on" data-sub="pass">Checks passed per layer</button><button class="subtab" data-sub="runs">Run history</button></div>
-      <div id="sub-pass"><div class="card chart-card"><div class="chart" id="pass"></div><p class="chart-note">Share of data-quality checks that passed, per layer and day. A dip means that layer had problems that day.</p></div></div>
+    <div class="section">${section(3, "Trends & run history", "")}
+      <div class="subtabs"><button class="subtab on" data-sub="pass">Check pass rate by layer</button><button class="subtab" data-sub="runs">Run history</button></div>
+      <div id="sub-pass"><div class="card chart-card"><div class="chart" id="pass"></div><p class="chart-note">Share of data-quality checks passed, per layer and day.</p></div></div>
       <div id="sub-runs" hidden>${table([
-        { label: "Status", html: (r) => r.status === "success" ? `<span class="badge good">✅ success</span>` : r.status === "blocked" ? `<span class="badge critical">⛔ blocked</span>` : r.status === "failed" ? `<span class="badge critical">❌ failed</span>` : esc(r.status) },
+        { label: "Status", html: (r) => runTag(r.status) },
         { label: "Task", html: (r) => `<code>${esc(r.task_id)}</code>` },
         { label: "Data version", html: (r) => r.variant_id ? esc(vname(r.variant_id)) : `<span class="muted">–</span>` },
-        { label: "Started", html: (r) => esc((r.started_at || "").slice(0, 16).replace("T", " ")) },
-        { label: "Seconds", html: (r) => fmt(r.duration_s, 0), num: true },
+        { label: "Started (UTC)", html: (r) => `<span class="mono">${esc((r.started_at || "").slice(0, 16).replace("T", " "))}</span>` },
+        { label: "Duration s", html: (r) => fmt(r.duration_s, 0), num: true },
         { label: "Rows in", html: (r) => int(r.rows_in), num: true },
         { label: "Rows out", html: (r) => int(r.rows_out), num: true },
         { label: "Quarantined", html: (r) => int(r.rows_quarantined), num: true },
-        { label: "Error", html: (r) => r.error ? `<span style="color:var(--critical)">${esc(r.error)}</span>` : "" },
+        { label: "Error", html: (r) => r.error ? `<span class="dn">${esc(r.error)}</span>` : "" },
       ], d.runs)}</div>
     </div>
     ${foot()}`;
@@ -470,13 +510,13 @@ async function pagePipeline() {
 
   const layers = Object.keys(LAYER_COLORS).filter((l) => d.passrate.some((r) => r.layer === l));
   draw(document.getElementById("pass"), {
-    data: { values: d.passrate }, height: 240,
+    data: { values: d.passrate }, height: 220,
     encoding: { x: { field: "day", type: "temporal", title: null, axis: { format: "%b %d", tickCount: "day" } },
       y: { field: "rate", type: "quantitative", title: "Checks passed", axis: { format: "%" }, scale: { domain: [0, 1] } },
       color: { field: "layer", type: "nominal", title: null, scale: { domain: layers, range: layers.map((l) => LAYER_COLORS[l]) } },
       tooltip: [{ field: "day", type: "temporal", format: "%Y-%m-%d", title: "Day" }, { field: "layer", title: "Layer" },
         { field: "rate", format: ".0%", title: "Passed" }, { field: "checks", title: "Checks" }] },
-    mark: { type: "line", strokeWidth: 2, point: { size: 70, filled: true } },
+    mark: { type: "line", strokeWidth: 1.5, point: { size: 30, filled: true } },
   });
 }
 
@@ -487,29 +527,29 @@ async function issueDetail(id) {
   const x = d.issue;
   const when = x.date_from && x.date_from !== x.date_to ? `${x.date_from} → ${x.date_to}` : x.date_from || "–";
   box.innerHTML = `<div class="card detail">
-    <h3>${sevBadge(x.severity)} ${esc(cname(x.check_name))} · ${x.ticker ? esc(x.ticker) : "whole dataset"}</h3>
+    <h3>${sevBadge(x.severity)} ${esc(cname(x.check_name))} · ${x.ticker ? `<span class="tk">${esc(x.ticker)}</span>` : "whole dataset"}</h3>
     <dl class="kv">
-      <dt>When</dt><dd>${esc(when)}</dd>
+      <dt>Window</dt><dd class="mono">${esc(when)}</dd>
       <dt>Caught by</dt><dd>step <code>${esc(x.task_id)}</code> on <code>${esc(x.dataset_id)}</code>, ${int(x.rows_failed)} rows</dd>
-      <dt>What the pipeline did</dt><dd>${actBadge(x.action)} ${esc(ACTION_MEANS[x.action] || "")}</dd>
+      <dt>Handling</dt><dd>${actBadge(x.action)} ${esc(ACTION_MEANS[x.action] || "")}</dd>
       ${x.variant_id ? `<dt>Data version</dt><dd>${esc(vname(x.variant_id))}</dd>` : ""}
       ${x.quarantine_path ? `<dt>Quarantined rows</dt><dd><code>${esc(x.quarantine_path)}</code></dd>` : ""}
     </dl>
-    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Affected pairs: ${new Set(d.impact.map((r) => r.pair_id)).size}, ${d.impact.filter((r) => r.verdict_changed).length} changed verdict</div>
+    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Pairs exposed: ${new Set(d.impact.map((r) => r.pair_id)).size} · decisions changed: ${d.impact.filter((r) => r.verdict_changed).length}</div>
       ${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
         { label: "Hit during", html: (r) => esc(r.stage_affected === "screening" ? "screening (formation window)" : "trading (test window)") },
-        { label: "With the issue", html: (r) => `${esc(STAGE[r.stage_before] || r.stage_before)} <span class="muted">· ${fmt(r.sharpe_before)}</span>` },
-        { label: "Issue handled", html: (r) => `${esc(STAGE[r.stage_after] || r.stage_after)} <span class="muted">· ${fmt(r.sharpe_after)}</span>` },
-        { label: "Verdict", html: (r) => r.verdict_changed ? `<span class="badge major">changed</span>` : `<span class="muted">same</span>` },
+        { label: "With issue", html: (r) => `${esc(STAGE[r.stage_before] || r.stage_before)} <span class="muted mono">${fmt(r.sharpe_before)}</span>` },
+        { label: "Issue handled", html: (r) => `${esc(STAGE[r.stage_after] || r.stage_after)} <span class="muted mono">${fmt(r.sharpe_after)}</span>` },
+        { label: "Decision", html: (r) => r.verdict_changed ? tag("major", "Changed") : `<span class="muted">same</span>` },
       ], d.impact, { rowAttr: (r) => `class="rowlink" data-go="#/pair/${encodeURIComponent(r.pair_id)}"` })}`
-      : `<p class="muted" style="font-size:14px">No pair impact recorded: no pair's window overlaps this issue, or the impact job has not run yet.${d.pairs.length ? ` Pairs with this stock: ${d.pairs.slice(0, 12).map((p) => `<a href="#/pair/${encodeURIComponent(p)}">${esc(p)}</a>`).join(", ")}` : ""}</p>`}
+      : `<p class="muted" style="font-size:12.5px;margin:0">No pair impact recorded: no pair's window overlaps this issue, or the impact job has not run yet.${d.pairs.length ? ` Pairs with this ticker: ${d.pairs.slice(0, 12).map((p) => `<a class="mono" href="#/pair/${encodeURIComponent(p)}">${esc(p)}</a>`).join(", ")}` : ""}</p>`}
     ${x.detail ? `<details><summary>Technical detail</summary><pre class="json">${esc(JSON.stringify(x.detail, null, 2))}</pre></details>` : ""}
   </div>`;
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-// ------------------------------------------------------------------ page: pair lookup
+// ------------------------------------------------------------------ page: pair explorer
 async function pagePair(id) {
   const list = state.pairs || (state.pairs = await api("pairs"));
   if (!id) { location.replace(`#/pair/${encodeURIComponent(list.suggest[0] || list.pairs[0])}`); return; }
@@ -517,65 +557,63 @@ async function pagePair(id) {
   const traded = d.verdicts.filter((v) => v.stage === "traded");
   const missing = d.verdicts.filter((v) => v.stage === "not_in_universe");
   const stopped = d.verdicts.filter((v) => v.stage !== "traded" && v.stage !== "not_in_universe");
-  const parts = [`<b>${esc(d.pair)}</b> (${esc(d.sector)}) is traded in <b>${traded.length} of ${d.verdicts.length}</b> data versions.`];
+  const parts = [`<b class="mono">${esc(d.pair)}</b> (${esc(d.sector)}) is traded in <b>${traded.length} of ${d.verdicts.length}</b> data versions.`];
   stopped.slice(0, 2).forEach((v) => parts.push(`In <i>${esc(vname(v.variant))}</i> it stops at “${esc(STAGE[v.stage])}”${v.reason ? `: ${esc(reason(v.reason))}` : ""}.`));
-  if (missing.length) parts.push(`It does not exist in <i>${esc(missing.map((v) => vname(v.variant)).join(", "))}</i>, where a stock is left out of the universe.`);
+  if (missing.length) parts.push(`It is absent from <i>${esc(missing.map((v) => vname(v.variant)).join(", "))}</i>, where a leg is outside the universe.`);
   const sh = d.verdicts.filter((v) => v.sharpe != null);
   if (sh.length > 1) {
     const lo = sh.reduce((m, v) => (v.sharpe < m.sharpe ? v : m)), hi = sh.reduce((m, v) => (v.sharpe > m.sharpe ? v : m));
-    if (hi.sharpe - lo.sharpe > 0.2) parts.push(`Its Sharpe ranges from <b>${fmt(lo.sharpe)}</b> (${esc(vname(lo.variant))}) to <b>${fmt(hi.sharpe)}</b> (${esc(vname(hi.variant))}).`);
+    if (hi.sharpe - lo.sharpe > 0.2) parts.push(`Sharpe ranges from <b>${fmt(lo.sharpe)}</b> (${esc(vname(lo.variant))}) to <b>${fmt(hi.sharpe)}</b> (${esc(vname(hi.variant))}).`);
   }
   const nIss = new Set(d.issues.map((i) => `${i.ticker}${i.check}${i.date}`)).size;
-  parts.push(nIss ? `${plural(nIss, "data issue")} touched its stocks.` : "No data issue touched its stocks.");
+  parts.push(nIss ? `${plural(nIss, "data issue")} touched its legs.` : "No data issue touched its legs.");
   const [ta, tb] = d.pair.split(":");
 
   $app().innerHTML = `
     ${header({
-      eyebrow: "Tools",
-      title: "Pair lookup",
-      lead: "Trace one pair of stocks through every version of the data: <b>where it was accepted or rejected, why, and which data issues touched it.</b>",
-      steps: ["Pick a pair, or one of the suggestions: pairs whose verdict depends on the data.", "Read the <b>summary</b>, then the verdict in each version.", "Check the data issues on its two stocks and the close-up of its trading signal."],
+      crumb: "Research",
+      title: "Pair explorer",
+      lead: "One pair across every data version: where it was accepted or rejected, why, and which data issues touched it.",
     })}
-    <div class="controls">
+    <div class="toolbar">
       <label class="field">Pair<input type="search" id="pair-in" list="pair-list" value="${esc(d.pair)}" placeholder="e.g. AMD:AVGO" autocomplete="off"></label>
       <datalist id="pair-list">${list.pairs.map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
-      <div class="field" style="flex:1">Pairs whose verdict depends on the data<div class="chips">${list.suggest.slice(0, 10).map((p) => `<button class="chip" data-go="#/pair/${encodeURIComponent(p)}">${esc(p)}</button>`).join("")}</div></div>
+      <div class="field" style="flex:1">Data-dependent pairs<div class="chips">${list.suggest.slice(0, 10).map((p) => `<button class="chip" data-go="#/pair/${encodeURIComponent(p)}">${esc(p)}</button>`).join("")}</div></div>
     </div>
-    <div class="answer"><span class="k">Summary</span>${parts.join(" ")}</div>
+    ${panel("Summary", `<div class="answer">${parts.join(" ")}</div>`, `${esc(d.sector)}`)}
 
-    <div class="section">${section(1, "Verdict in every data version", "Four gates: same sector → correlated → cointegrated → traded. ● = gate passed. If the rows differ, the conclusion depends on how the data was cleaned.")}
+    <div class="section">${section(1, "Decision by data version", "Gates: same sector → correlated (≥ 0.50) → cointegrated (p < 0.05) → traded. Rows that differ mean the conclusion depends on data handling.")}
       ${table([
         { label: "Data version", html: (r) => `<b>${esc(vname(r.variant))}</b>` },
-        { label: "Gates", html: (r) => `<span class="gates">${[1, 2, 3, 4].map((g) => `<span class="${g <= r.rank ? "on" : "off"}">●</span>`).join("")}</span>` },
-        { label: "Got to", html: (r) => esc(STAGE[r.stage] || r.stage) },
-        { label: "Why it stopped", html: (r) => r.stage === "not_in_universe" ? `<span class="muted">a stock is excluded in this version</span>` : esc(reason(r.reason)) },
-        { label: "Correlation", html: (r) => fmt(r.corr), num: true },
-        { label: "Coint. p", html: (r) => fmt(r.p, 3), num: true },
-        { label: "Sharpe", html: (r) => fmt(r.sharpe), num: true },
-        { label: "Return", html: (r) => pct(r.ret), num: true },
+        { label: "Gates", html: (r) => `<span class="gates">${[1, 2, 3, 4].map((g) => `<span class="${g <= r.rank ? "on" : "off"}">■</span>`).join("")}</span>` },
+        { label: "Reached", html: (r) => r.stage === "traded" ? tag("t-ok", "Traded") : r.stage === "not_in_universe" ? tag("", "Not in universe") : esc(STAGE[r.stage] || r.stage) },
+        { label: "Reason", html: (r) => r.stage === "not_in_universe" ? `<span class="muted">a leg is excluded in this version</span>` : esc(reason(r.reason)) },
+        { label: "Corr", html: (r) => fmt(r.corr), num: true },
+        { label: "Coint p", html: (r) => fmt(r.p, 3), num: true },
+        { label: "Sharpe", html: (r) => `<span class="${tone(r.sharpe)}">${fmt(r.sharpe)}</span>`, num: true },
+        { label: "Return", html: (r) => `<span class="${tone(r.ret)}">${pct(r.ret)}</span>`, num: true },
         { label: "Trades", html: (r) => int(r.trades), num: true },
         { label: "Worst day", html: (r) => pct(r.worst), num: true },
       ], d.verdicts)}
-      <p class="table-note">Correlation must be ≥ 0.50 to pass gate 2; the cointegration p-value must be below 0.05 to pass gate 3.</p>
     </div>
 
-    <div class="section">${section(2, `Data issues on ${esc(ta)} and ${esc(tb)}`, "Every failed check on either stock, and what the pipeline did about it in each data version.")}
+    <div class="section">${section(2, `Data issues on ${esc(ta)} and ${esc(tb)}`, "", `${d.issues.length} issues`)}
       ${table([
-        { label: "Date", key: "date", nowrap: true },
-        { label: "Stock", html: (r) => `<b>${esc(r.ticker)}</b>` },
-        { label: "Problem", nowrap: true, html: (r) => esc(cname(r.check)) },
+        { label: "Date", nowrap: true, html: (r) => `<span class="mono">${esc(r.date)}</span>` },
+        { label: "Ticker", html: (r) => `<span class="tk">${esc(r.ticker)}</span>` },
+        { label: "Check", nowrap: true, html: (r) => esc(cname(r.check)) },
         { label: "Severity", html: (r) => sevBadge(r.severity) },
-        { label: "Pipeline did", html: (r) => actBadge(r.action) },
+        { label: "Handling", html: (r) => actBadge(r.action) },
         { label: "In data versions", html: (r) => r.variants.length ? r.variants.map((v) => esc(vname(v))).join(", ") : `<span class="muted">all (raw)</span>` },
-      ], d.issues, { empty: "No data issue touched these stocks." })}
+      ], d.issues, { empty: "No data issue touched these tickers." })}
     </div>
 
-    <div class="section">${section(3, "Close-up: the trading signal", "Supporting view: compare two versions. Pre-selected are the two whose results differ the most.")}
+    <div class="section">${section(3, "Signal comparison", "Spread z-score in two versions; pre-selected are the two whose results differ most.")}
       ${d.signal_variants.length ? `<div class="controls">
-          <label class="field"><span><span class="vchip a">blue</span></span><select id="z-a">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_a ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
-          <label class="field"><span><span class="vchip b">orange</span></span><select id="z-b">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_b ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
+          <label class="field"><span class="vchip">Series A</span><select id="z-a">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_a ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
+          <label class="field"><span class="vchip b">Series B</span><select id="z-b">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_b ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
         </div><div id="zbox"></div>`
-        : `<div class="table-wrap"><div class="empty">No trading signal: the pair never passed the cointegration gate, so it was never traded.</div></div>`}
+        : `<div class="empty">No trading signal: the pair never passed the cointegration gate in any version.</div>`}
     </div>
     ${foot()}`;
 
@@ -602,7 +640,7 @@ async function route() {
   try {
     if (!state.meta) await loadMeta();
     if (!state.meta.source) {
-      $app().innerHTML = `${header({ title: "No data yet", lead: "Run <code>make demo-data</code> for demo data, or run the pipeline and <code>make summaries</code>." })}`;
+      $app().innerHTML = `${header({ crumb: "Setup", title: "No data yet", lead: "Run <code>make demo-data</code> for demo data, or run the pipeline and <code>make summaries</code>." })}`;
       return;
     }
     const scrollTop = window.scrollY;
@@ -623,7 +661,14 @@ async function loadMeta() {
   const b = document.getElementById("source-badge");
   const srcs = state.meta.sources;
   b.innerHTML = state.meta.source
-    ? `<button class="source-pill ${state.meta.source === "demo" ? "demo" : ""}" id="src-btn" title="${srcs.length > 1 ? "Click to switch data source" : "Data source"}">${state.meta.source === "demo" ? "🧪 Demo data" : "● Warehouse"}</button>` : "";
+    ? `<button class="source-pill ${state.meta.source === "demo" ? "demo" : ""}" id="src-btn" title="${srcs.length > 1 ? "Click to switch data source" : "Data source"}">${state.meta.source === "demo" ? "Demo" : "Warehouse"}</button>` : "";
+  const m = state.meta;
+  document.getElementById("statusbar").innerHTML = m.source ? `
+    <span class="${m.source === "demo" ? "warn" : ""}">Environment<b>${m.source === "demo" ? "Demo · synthetic pair results" : "Warehouse"}</b></span>
+    <span>Data versions<b>${m.variants.length}</b></span>
+    <span>Risk scenarios<b>${m.scenarios.filter((x) => x.scenario_id !== "hero").length}</b></span>
+    <span>As of<b>${esc((m.refreshed_at || "").slice(0, 16).replace("T", " "))} UTC</b></span>
+    <span>Metadata<b class="${m.meta_live ? "live" : "snap"}">${m.meta_live ? "Live" : "Snapshot"}</b></span>` : "";
   document.getElementById("src-btn")?.addEventListener("click", () => {
     if (srcs.length < 2) return;
     state.source = srcs[(srcs.indexOf(state.meta.source) + 1) % srcs.length];
