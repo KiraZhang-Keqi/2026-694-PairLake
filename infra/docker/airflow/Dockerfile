@@ -15,7 +15,7 @@ USER airflow
 # Pin apache-airflow so pip does not upgrade it while installing the rest
 RUN pip install --no-cache-dir \
       "apache-airflow==2.9.3" \
-      "pyspark==3.5.*" duckdb yfinance s3fs pyarrow statsmodels
+      "pyspark==3.5.*" duckdb yfinance s3fs pyarrow statsmodels pandas_market_calendars
 
 # S3A jars (must match Hadoop 3.3.4 bundled with PySpark 3.5),
 # copied into PySpark's own jars folder so every SparkSession picks them up
