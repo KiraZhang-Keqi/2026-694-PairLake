@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Issue | #23 |
-| Status | **Draft — needs approval from the whole team.** Any later change is announced on #23. |
+| Status | **Approved by C (Maggie), 2026-10-22.** A, B and D approve through the review of the sign-off PR. Any later change is announced on #23. |
 | Input | [staging.md](staging.md) (prices), [curated.md](curated.md) (pairs) |
 | Star schema | DuckDB, `/opt/warehouse/pairlake.duckdb` (shared `warehouse` volume, #15) — DDL in #32 |
 | Meta schema | PostgreSQL, database `pairlake`, schema `meta` — DDL in #24 |
@@ -311,3 +311,4 @@ pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-10-22 | Sign-off by C (owner): meta tables re-checked column by column against `warehouse/meta_ddl.sql` (#24, merged) — no differences; pair fact grains match the curated contract (#22, PR #96). No content changes. |
