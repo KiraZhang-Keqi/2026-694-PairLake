@@ -1,5 +1,5 @@
 .PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
-.PHONY: up down reset logs ps check smoke meta bench-row-col
+.PHONY: up down reset logs ps check smoke meta bench-row-col bench-joins
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -64,3 +64,8 @@ dashboard:
 #      make bench-row-col ARGS="--securities 500 --years 5"   |   ARGS="--source warehouse" once #37 is loaded
 bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
+
+# #56: broadcast vs. shuffle join of processed/prices with dim_security -> experiments/joins/results/
+#      needs `make warehouse`;  make bench-joins ARGS="--scale 5 --runs 3"
+bench-joins:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/joins/bench.py $(ARGS)
