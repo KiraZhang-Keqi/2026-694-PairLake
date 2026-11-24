@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Issue | #22 |
-| Status | **Draft — needs approval from D** (producer: #39–#43, #68) **and C** (warehouse load: #44) |
+| Status | **Approved by C (Maggie), 2026-10-22** (warehouse load: #44). D (producer: #39–#43, #68) approves through the review of the sign-off PR. |
 | Input | [staging.md](staging.md) — `processed/prices/` of the same variant, column `adj_close` |
 | Location | `s3://lake/curated/` |
 | Format | Parquet, snappy |
@@ -129,3 +129,4 @@ One row per **`(variant_id, pair_id, param_set_id, test_start)`** (#43). Grid: `
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66). Spread uses log prices (prototype); #42 text says price levels — D to confirm. |
+| 2026-10-22 | Sign-off by C (warehouse): grains and keys match `fact_pair_funnel`, `fact_pair_stats`, `fact_signal`, `fact_backtest_result` in [warehouse.md](warehouse.md); inputs re-checked against the approved staging contract (#21). Open for D: log-price spread vs. #42's price-level spread. |

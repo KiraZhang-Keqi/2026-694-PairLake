@@ -1,4 +1,5 @@
 .PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
+.PHONY: up down reset logs ps check smoke meta bench-row-col
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -59,3 +60,7 @@ demo-data:
 # rebuild + restart only the dashboard service (http://localhost:8501)
 dashboard:
 	$(COMPOSE) up -d --build dashboard
+# #49: row store (PostgreSQL) vs. column store (DuckDB) on fact_daily_price -> experiments/row_vs_column/results/
+#      make bench-row-col ARGS="--securities 500 --years 5"   |   ARGS="--source warehouse" once #37 is loaded
+bench-row-col:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
