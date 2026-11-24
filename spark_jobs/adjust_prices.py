@@ -23,8 +23,10 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
                     is_filled, ret_1d 0). ret_1d is recomputed afterwards.
 7. final checks     not_null (block), unique_key(ticker, trade_date) (block), high_low_consistent (warn).
 
-Reads `--lookback-days` (default 30) before --start so ret_1d and the gap policy are right on the first day; writes
-only [start, end]. Output: s3a://lake/processed/prices/variant_id=<id>/dt=<trade_date>/ (dynamic partition overwrite).
+Reads `--lookback-days` (default 30) before the write window so ret_1d and the gap policy are right on its first day.
+The write window is [start, end]; with ffill_<n> it starts n trading days earlier, because a gap is only known to be
+over (and <= n days long) when the next row arrives: a daily run for day t also rewrites the n trading days before t,
+now including the rows filled there. Output: s3a://lake/processed/prices/variant_id=<id>/dt=<trade_date>/ (dynamic partition overwrite).
 """
 import datetime as dt
 import sys
@@ -136,6 +138,14 @@ def main(argv=None):
         vid, source = variant["variant_id"], variant["source"]
         soft = "quarantine" if variant["dq_exclusions"] else "warn"
         quarantine = staging_quarantine(vid)
+        fill_days, calendar = 0, None
+        if variant["gap_policy"].startswith("ffill_"):
+            fill_days = int(variant["gap_policy"].split("_")[1])
+            calendar = spark.read.parquet(f"{LAKE}/processed/calendar/")
+            before = (calendar.where(F.col("is_trading_day") & (F.col("trade_date") < start))
+                      .orderBy(F.col("trade_date").desc()).limit(fill_days).collect())
+            start = min([r.trade_date for r in before], default=start)
+            print(f"  write window {start}..{end} (gap policy {variant['gap_policy']})", flush=True)
         read_from = start - dt.timedelta(days=args.lookback_days)
         in_window = F.col("trade_date").between(start, end)
 
@@ -144,6 +154,7 @@ def main(argv=None):
               .select("ticker", "trade_date", "open", "high", "low", "close", "volume", "ingested_at")
               .withColumnRenamed("ticker", "source_ticker"))
         rows_in = df.where(in_window).count()
+        clear = (start, end) if rows_in else None  # nothing read is no evidence that older output is wrong: keep it
 
         # 1. ticker mapping: only before change_date, so a later reuse of the old symbol is never mapped
         if variant["ticker_mapping"]:
@@ -178,7 +189,14 @@ def main(argv=None):
               .withColumn("ret_1d", F.col("adj_close") / F.lag("adj_close").over(by_ticker()) - 1)
               .withColumn("variant_id", F.lit(vid)).withColumn("run_id", F.lit(run_id))
               .withColumn("dt", F.col("trade_date").cast("string")).cache())
-        context = df.where(~in_window)       # lookback rows: used for lag / gaps, never written
+        # lookback rows: used for lag / gaps, never written. Rows an earlier run quarantined are left out, so a daily
+        # run sees the same history as a run over the full window.
+        bad = F.lit(False)
+        if variant["dq_exclusions"]:
+            bad = (F.abs("ret_1d") > JUMP) & ~F.col("split_on_day")
+            if variant["universe_mode"] == "pit":
+                bad = bad | (F.col("trade_date") > F.col("delist_date"))
+        context = df.where(~in_window & ~F.coalesce(bad, F.lit(False)))
         win = df.where(in_window)
 
         # 2b. universe on the window (before jumps: a security outside the variant raises no jump issues)
@@ -193,7 +211,7 @@ def main(argv=None):
                 severity="major", action=soft))
         win = win.withColumn("_native", (F.col("ticker") == F.col("source_ticker")).cast("int"))
         win, summary = apply_checks(win, checks, run_id=run_id, dataset_id="staging.prices", variant_id=vid,
-                                    quarantine=quarantine)
+                                    quarantine=quarantine, window=clear)
         dropped_by_universe = next(r["rows_failed"] for r in summary["results"] if r["check"] in
                                    ("universe_filter", "after_delist"))
         if variant["universe_mode"] == "survivors":  # removed by design: logged above (warn), no quarantine file
@@ -204,10 +222,11 @@ def main(argv=None):
         big = (win.where(F.abs("ret_1d") > JUMP).withColumn("is_filled", F.lit(False))
                .select(*OUT_COLS, "split_on_day", "dt"))
         n_big = big.count()
-        write_partitions(big, f"{LAKE}/processed/flags/big_moves/variant_id={vid}/")
+        write_partitions(big, f"{LAKE}/processed/flags/big_moves/variant_id={vid}/", window=clear)
         win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="split_on_day", severity="major", action=soft),
                                          SplitDayJump(JUMP, severity="major", action="warn")],
-                                   run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine)
+                                   run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine,
+                                   window=clear)
         summary["results"] += s_jump["results"]
         rows_q = summary["rows_quarantined"] + s_jump["rows_quarantined"]
         win = win.localCheckpoint()
@@ -216,10 +235,8 @@ def main(argv=None):
         cols = [c for c in win.columns if c != "_native"]
         allrows = win.select(*cols).unionByName(context.select(*cols)
                                                 .join(win.select("ticker").distinct(), "ticker", "left_semi"))
-        n_filled = 0
-        if variant["gap_policy"].startswith("ffill_"):
-            calendar = spark.read.parquet(f"{LAKE}/processed/calendar/")
-            allrows, n_filled = fill_gaps(allrows, calendar, int(variant["gap_policy"].split("_")[1]))
+        if fill_days:
+            allrows = fill_gaps(allrows, calendar, fill_days)[0]
         else:
             allrows = allrows.withColumn("is_filled", F.lit(False))
         out = (allrows.withColumn("ret_1d", F.when(F.col("is_filled"), F.lit(0.0))
@@ -238,8 +255,8 @@ def main(argv=None):
         out, s2 = apply_checks(out, final, run_id=run_id, dataset_id="staging.prices", variant_id=vid)
         summary["results"] += s2["results"]
         print_summary(summary)
-        rows_out = out.count()
-        write_partitions(out, f"{LAKE}/processed/prices/variant_id={vid}/")
+        rows_out, n_filled = out.count(), out.where("is_filled").count()
+        write_partitions(out, f"{LAKE}/processed/prices/variant_id={vid}/", window=clear)
         print(f"  mapped rows {n_mapped} | universe rows removed {dropped_by_universe} | big moves {n_big} | "
               f"filled rows {n_filled} | unknown securities {len(unknown)}")
         return rows_in, rows_out, rows_q

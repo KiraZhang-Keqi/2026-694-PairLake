@@ -16,7 +16,9 @@
    logged in `meta.dq_check_results`.
 3. **`close` is always the real traded price** (unadjusted), whatever the source delivered. The variant
    decides only what goes into `adj_close` (and therefore `ret_1d`).
-4. Writes overwrite whole partitions (`variant_id`, `dt`), so re-running a day is idempotent.
+4. Writes overwrite whole partitions (`variant_id`, `dt`), so re-running a day is idempotent. Partitions of the
+   run's window that the new output no longer contains are removed (output, flags and quarantine), unless the run
+   read no rows at all.
 
 ## Jobs
 
@@ -26,10 +28,10 @@ logs one `meta.pipeline_runs` row.
 
 | Order | Job | Reads | Writes | Issue |
 |---|---|---|---|---|
-| 0 | `spark_jobs/calendar.py build` (variant-independent, once) | `pandas_market_calendars` | `processed/calendar/` | #31 |
+| 0 | `spark_jobs/trading_calendar.py build` (variant-independent, once) | `pandas_market_calendars` | `processed/calendar/` | #31 |
 | 1 | `spark_jobs/clean_prices.py` | `raw/prices/source=<variant source>/` | `processed/prices_clean/` + quarantine | #29 |
 | 2 | `spark_jobs/adjust_prices.py` | `processed/prices_clean/`, `raw/corporate_actions/`, `raw/securities/`, `raw/ticker_changes/`, `processed/calendar/` | `processed/prices/`, `processed/flags/big_moves/` + quarantine | #30 |
-| 3 | `spark_jobs/calendar.py check` | `processed/prices/`, `processed/calendar/` | `meta.dq_check_results` (one row per gap) | #31 |
+| 3 | `spark_jobs/trading_calendar.py check` | `processed/prices/`, `processed/calendar/` | `meta.dq_check_results` (one row per gap) | #31 |
 
 Why two price jobs instead of one: cleaning (hard checks on the source's own values) and adjustment
 (variant profile) fail for different reasons and are re-run independently; the intermediate
@@ -37,7 +39,10 @@ Why two price jobs instead of one: cleaning (hard checks on the source's own val
 `processed/prices/`.
 
 A job asked for `[start, end]` reads the ticker's previous row before `start` too, so `ret_1d` and the
-gap policy are correct on the first day of the window, but it writes only `[start, end]`.
+gap policy are correct on the first day of the window. It writes `[start, end]`; with `ffill_<n>`, `adjust_prices`
+also rewrites the `n` trading days before `start`, because a gap is only known to be over (and at most `n` days
+long) when the next row arrives. So a daily run for day *t* can add filled rows on *t − n* … *t − 1*, and day-by-day
+runs give the same output as one run over the whole window.
 
 ## Data variants
 
@@ -192,7 +197,8 @@ s3://lake/quarantine/staging/variant_id=<variant_id>/check=<check_name>/dt=YYYY-
 ```
 
 `dt` = `trade_date` of the quarantined row, so re-running a date range overwrites exactly the quarantine
-partitions it produced (same idempotency rule as the output). Columns: every staging column that could be computed (raw values otherwise) plus
+partitions it produced (same idempotency rule as the output). Rows with a null `trade_date` are under
+`dt=__HIVE_DEFAULT_PARTITION__` and belong to no window: every `clean_prices` run reports them. Columns: every staging column that could be computed (raw values otherwise) plus
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -206,12 +212,13 @@ partitions it produced (same idempotency rule as the output). Columns: every sta
 
 | Check | Hard/soft | Severity | Action |
 |---|---|---|---|
-| `schema_matches` | hard | critical | block |
+| `schema_matches` (raw columns and types, before any cast; extra columns allowed) | hard | critical | block |
+| `not_null_key(ticker, trade_date, ingested_at)` (before the latest ingestion is picked) | hard | critical | quarantine |
 | `not_null(ticker, trade_date, open, high, low, close, volume)` | hard | critical | quarantine |
 | `positive_price` (`open, high, low, close > 0`) | hard | critical | quarantine |
 | `unique_key(variant_id, ticker, trade_date)` | hard | major | fix (keep latest `ingested_at`) |
 | `high_low_consistent` (`low ≤ open, close ≤ high`) | soft | minor | warn |
-| `price_jump` (no split that day) | soft | major | quarantine / warn |
+| `price_jump` (no split that day; one issue row per `(ticker, trade_date)`) | soft | major | quarantine / warn |
 | `missing_days_pct < threshold` | soft | major | warn + fill per `gap_policy` |
 | `after_delist` (`pit` only) | soft | major | quarantine |
 
@@ -229,3 +236,4 @@ partitions it produced (same idempotency rule as the output). Columns: every sta
 | 2026-10-09 | First draft from prototype findings (#66) |
 | 2026-10-20 | Fifth variant named `tiingo_clean_survivors` (#18 decision). |
 | 2026-10-20 | Approved by A/B (Kira). Added [Jobs](#jobs) (clean → adjust, internal `processed/prices_clean/`); `not_null` covers every non-null output column; universe filter matches `successor_ticker`, survivors drop is logged not quarantined, `security_unknown`; quarantine and big-moves `dt` = `trade_date` (idempotent re-runs); calendar has one row per calendar day; note that ticker mapping is a no-op on yfinance. |
+| 2026-11-24 | #30 fixes: `schema_matches` runs on the raw columns; new `not_null_key`; `price_jump` logs one issue per `(ticker, trade_date)`; `ffill_<n>` runs also rewrite the `n` trading days before `start`; stale partitions of the window are removed; job 0/3 file name corrected to `trading_calendar.py`. |
