@@ -132,7 +132,7 @@ def main(argv=None):
     session = requests.Session()
     session.headers["User-Agent"] = os.environ["SEC_USER_AGENT"]
     try:
-            local_tickers = ROOT / "config" / "company_tickers_exchange.json"
+        local_tickers = ROOT / "config" / "company_tickers_exchange.json"
         if local_tickers.exists():  # SEC rate-limits shared IPs; a browser-saved copy is accepted
             log.info("SEC ticker list from %s", local_tickers)
             raw = json.loads(local_tickers.read_text())
