@@ -1,0 +1,56 @@
+# Scenario presets: which two data variants a scenario compares ("before" = the problem left in,
+# "after" = the problem handled). Used by
+#   * dq/impact.py (#69)            -> one meta.dq_issue_impact block per scenario (variant = before, baseline = after)
+#   * warehouse/refresh_summaries.py (#46) -> copied into DuckDB `summary_scenarios`
+#   * dashboard before/after page (#70) -> one preset button per scenario
+# Variant ids must exist in config/variants.yml. Add a scenario here, not in the dashboard code.
+
+scenarios:
+  split:
+    issue: 72
+    title: "Stock split: unadjusted vs. split-adjusted prices"
+    before: yf_raw_survivors
+    after: yf_splitadj_survivors
+    checks: [price_jump]
+    focus_pairs: ["AMD:AVGO", "AMD:NVDA"]
+    story: "A 10:1 split looks like a -90 % day. Unadjusted prices break correlations in the formation window and fire fake signals in the test window."
+  ticker:
+    issue: 75
+    title: "Ticker change: FB -> META without vs. with mapping"
+    before: yf_splitadj_survivors
+    after: yf_clean_survivors
+    checks: [ticker_change]
+    focus_pairs: ["GOOGL:META"]
+    story: "Without SCD2 mapping META's history starts on 2022-06-09, so its pairs are rejected for short history."
+  gaps:
+    issue: 74
+    title: "Missing days: no gap handling vs. ffill_1 + exclusions"
+    before: yf_splitadj_survivors
+    after: yf_clean_survivors
+    checks: [missing_days]
+    focus_pairs: ["INTC:TXN"]
+    story: "Dropped trading days shift returns by a day and weaken the correlation of every pair that contains the ticker."
+  survivorship:
+    issue: 53
+    title: "Survivorship: today's tickers only vs. point-in-time universe"
+    before: yf_clean_survivors
+    after: yf_clean_pit
+    checks: [universe_filter, after_delist]
+    focus_pairs: ["BAC:FRCB"]
+    story: "A survivors-only universe never sees First Republic; the point-in-time universe trades it and cuts at the delist date."
+  source:
+    issue: 73
+    title: "Source disagreement: yfinance vs. Tiingo"
+    before: tiingo_clean_survivors
+    after: yf_clean_survivors
+    checks: [source_disagreement, price_jump]
+    focus_pairs: ["QCOM:TXN"]
+    story: "One bad print in one source moves a z-score past the entry threshold."
+  hero:
+    issue: 76
+    title: "Headline: naive loader vs. fully cleaned point-in-time data"
+    before: yf_raw_survivors
+    after: yf_clean_pit
+    checks: []
+    focus_pairs: ["AMD:AVGO"]
+    story: "Every fix applied at once: the pairs that look good on naive data and fail on clean data."

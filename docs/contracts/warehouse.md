@@ -188,6 +188,7 @@ A new version starts when `ticker`, `name` or `sector_key` changes. Example: Met
 | `split_adjust`, `ticker_mapping`, `dq_exclusions` | BOOLEAN | |
 | `gap_policy` | VARCHAR | |
 | `description` | VARCHAR | one line for the dashboard |
+| `config_hash` | VARCHAR | copied from `meta.data_variants`; a changed hash = the variant definition changed |
 
 Loaded from `meta.data_variants` (#32). `variant_key` never changes once assigned.
 
@@ -311,4 +312,6 @@ pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
 | Date | Change |
 |---|---|
 | 2026-10-09 | First draft from prototype findings (#66) |
+| 2026-11-17 | DDL in `warehouse/ddl.sql` (#32): `dim_variant.config_hash` added; FKs documented, not declared (DuckDB blocks UPDATE/DELETE on referenced rows, which SCD2 and delete-then-insert need) |
+| 2026-11-18 | Dashboard summary tables (#46) in `warehouse/summaries.sql`: `summary_variant_compare`, `summary_issue_impact`, `summary_issue_list`, `summary_pair_audit`, `summary_dq_daily`, `summary_pair_zscore`, `summary_scenarios`, plus `meta_*` snapshot tables and `meta.*` views over them. Derived, rebuilt on every refresh; no fact or dimension changed |
 | 2026-10-22 | Sign-off by C (owner): meta tables re-checked column by column against `warehouse/meta_ddl.sql` (#24, merged) — no differences; pair fact grains match the curated contract (#22, PR #96). No content changes. |
