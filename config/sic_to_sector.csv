@@ -1,0 +1,60 @@
+sic_from,sic_to,sector,note
+100,999,Consumer Staples,"agriculture, forestry, fishing"
+1000,1199,Materials,metal mining
+1200,1399,Energy,"coal, oil and gas extraction"
+1400,1499,Materials,nonmetallic minerals
+1500,1999,Industrials,construction (18xx-19xx unused)
+2000,2199,Consumer Staples,"food, beverages, tobacco"
+2200,2399,Consumer Discretionary,"textiles, apparel"
+2400,2499,Materials,lumber and wood
+2500,2599,Consumer Discretionary,furniture
+2600,2699,Materials,paper
+2700,2799,Communication Services,printing and publishing
+2800,2829,Materials,chemicals
+2830,2836,Health Care,"pharmaceuticals, biologicals"
+2837,2839,Materials,chemicals
+2840,2844,Consumer Staples,"soap, detergents, cosmetics"
+2845,2899,Materials,chemicals
+2900,2999,Energy,petroleum refining
+3000,3399,Materials,"rubber, plastics, stone, glass, primary metals"
+3400,3569,Industrials,"fabricated metal, machinery"
+3570,3579,Technology,computers and office equipment (#19)
+3580,3599,Industrials,machinery
+3600,3699,Technology,electronic equipment incl. 3674 semiconductors (#19)
+3700,3710,Industrials,transportation equipment
+3711,3711,Consumer Discretionary,motor vehicles (#19)
+3712,3713,Industrials,truck and bus bodies
+3714,3716,Consumer Discretionary,"auto parts, motor homes"
+3717,3839,Industrials,"aircraft, ships, rail, instruments"
+3840,3851,Health Care,medical instruments and supplies
+3852,3899,Industrials,instruments
+3900,3999,Consumer Discretionary,misc. manufacturing
+4000,4799,Industrials,transportation
+4800,4899,Communication Services,telecommunications and broadcasting
+4900,4999,Utilities,"electric, gas, water, sanitary incl. 4922-4924 pipelines and 4953 refuse (#19 rule; GICS would say Energy / Industrials)"
+5000,5199,Industrials,wholesale
+5200,5399,Consumer Discretionary,retail
+5400,5499,Consumer Staples,food stores
+5500,5899,Consumer Discretionary,retail
+5900,5999,Consumer Discretionary,retail
+6000,6499,Financials,"banks (6020-6029 #19), credit, brokers, insurance"
+6500,6699,Real Estate,real estate
+6700,6797,Financials,holding and investment offices
+6798,6798,Real Estate,REITs
+6799,6999,Financials,investors n.e.c.
+7000,7299,Consumer Discretionary,"hotels, personal services"
+7300,7369,Industrials,business services
+7370,7379,Technology,software and IT services (#19)
+7380,7499,Industrials,business services
+7500,7599,Consumer Discretionary,auto repair and rental
+7600,7799,Industrials,repair services
+7800,7899,Communication Services,motion pictures
+7900,7999,Consumer Discretionary,amusement and recreation
+8000,8099,Health Care,health services
+8100,8199,Industrials,legal services
+8200,8299,Consumer Discretionary,education
+8300,8699,Industrials,"social services, membership organizations"
+8700,8730,Industrials,"engineering, accounting, research"
+8731,8731,Health Care,commercial physical and biological research
+8732,8999,Industrials,"engineering, accounting, management"
+9000,9999,Other,"public administration, non-classifiable (9995 non-operating, e.g. SPACs)"

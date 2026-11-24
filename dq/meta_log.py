@@ -37,6 +37,9 @@ DATASETS = [
     ("raw.prices.yfinance", "raw", "s3://lake/raw/prices/source=yfinance/dt=*/", "parquet",
      ["source", "dt"], ["source", "ticker", "trade_date", "ingested_at"], "split_adjusted_at_ingest", "B",
      "docs/contracts/raw.md"),
+    ("raw.prices.tiingo", "raw", "s3://lake/raw/prices/source=tiingo/dt=*/", "parquet",
+     ["source", "dt"], ["source", "ticker", "trade_date", "ingested_at"], "unadjusted", "B",
+     "docs/contracts/raw.md"),
     ("raw.securities.sec", "raw", "s3://lake/raw/securities/source=sec/dt=*/", "parquet",
      ["source", "dt"], ["source", "ticker", "ingested_at"], None, "B", "docs/contracts/raw.md"),
     ("raw.securities.manual", "raw", "s3://lake/raw/securities/source=manual/dt=*/", "parquet",
@@ -113,9 +116,18 @@ def _git_sha():
 
 
 def _date(value):
-    if value is None or isinstance(value, dt.date):
+    if value is None or str(value) in ("NaT", "nan", "None", "<NA>"):
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
         return value
     return dt.date.fromisoformat(str(value)[:10])
+
+
+def _plain(value):
+    """numpy / pandas scalars -> Python scalars (psycopg2 cannot adapt numpy.int64)."""
+    return value.item() if hasattr(value, "item") and not isinstance(value, (list, dict, str)) else value
 
 
 def make_run_id(task_id, logical_date=None, dag_id="manual", try_number=None):
@@ -186,7 +198,7 @@ def _check_row(r):
     return tuple(
         Json(detail, dumps=lambda o: json.dumps(o, default=str)) if c == "detail" and detail is not None
         else _date(r.get(c)) if c in ("date_from", "date_to")
-        else r.get(c)
+        else _plain(r.get(c))
         for c in _CHECK_COLS
     )
 
