@@ -191,13 +191,18 @@ class PriceJump(Check):
     def describe(self):
         return {"threshold": self.threshold, "ret_col": self.ret_col, "exempt_col": self.exempt_col}
 
+    def spark_reason(self):
+        from pyspark.sql import functions as F
+        return F.format_string(f"{self.ret_col} %+.4f, |{self.ret_col}| > {self.threshold}", F.col(self.ret_col))
+
 
 class Expression(Check):
     """Ad-hoc row check from two predicates that return the FAILING rows' mask/condition."""
 
-    def __init__(self, name, pandas_mask=None, spark_condition=None, **kw):
+    def __init__(self, name, pandas_mask=None, spark_condition=None, spark_reason=None, **kw):
         super().__init__(name=name, **kw)
         self.pandas_mask, self.spark_condition = pandas_mask, spark_condition
+        self.spark_reason = spark_reason  # optional lambda -> Column with a per-row dq_reason
 
     def failed_pandas(self, df):
         return df[self.pandas_mask(df).fillna(False)]
