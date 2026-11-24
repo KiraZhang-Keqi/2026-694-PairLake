@@ -93,3 +93,14 @@ The first and repeated executions reached these counts:
 
 After the same logical date was rerun, DuckDB contained 186 rows for
 `date_key = 20240610`, and the duplicate-key count for that date was zero.
+
+## Issue #36 evidence boundary
+
+The individual May 2024 trading-date runs documented in
+`experiments/idempotency/counts.csv` remain valid evidence. The complete
+`2024-05-01` through `2024-05-31` backfill command was attempted before the
+Memorial Day holiday fix and was not rerun after that fix.
+
+May 27 is an NYSE holiday and is intentionally excluded from raw/staging/
+warehouse data. May 31 was verified separately with 187 raw, 186 staging,
+and 186 warehouse rows and zero duplicate keys.

@@ -1,5 +1,5 @@
 .PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
-.PHONY: up down reset logs ps check smoke meta bench-row-col
+.PHONY: up down reset logs ps check smoke meta bench-row-col idempotency-june idempotency-backfill
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -64,3 +64,11 @@ dashboard:
 #      make bench-row-col ARGS="--securities 500 --years 5"   |   ARGS="--source warehouse" once #37 is loaded
 bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
+
+# #36: rerun and backfill count evidence
+idempotency-june:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --date 2024-06-10 --label rerun --output experiments/idempotency/counts.csv
+
+idempotency-backfill:
+	$(COMPOSE) exec -T airflow-scheduler airflow dags backfill -s 2024-05-01 -e 2024-05-31 pairlake_daily
+	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --start 2024-05-01 --end 2024-05-31 --label backfill --output experiments/idempotency/counts.csv
