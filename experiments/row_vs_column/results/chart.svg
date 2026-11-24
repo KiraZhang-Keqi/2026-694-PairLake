@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 396" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="860" height="396" fill="#fff"/>
+<text x="0" y="18" font-size="15" font-weight="700" fill="#121212">Median query time, PostgreSQL (row) vs. DuckDB (column)</text>
+<rect x="0" y="30" width="12" height="10" fill="#1b365d"/><text x="18" y="39" fill="#121212">PostgreSQL 16</text>
+<rect x="120" y="30" width="12" height="10" fill="#c98a00"/><text x="138" y="39" fill="#121212">DuckDB</text>
+<text x="860" y="39" text-anchor="end" fill="#6f6e68">ms, log scale · speed-up = PostgreSQL / DuckDB</text>
+<line x1="300.0" y1="50" x2="300.0" y2="366" stroke="#e3e2dc"/>
+<text x="300.0" y="382" text-anchor="middle" fill="#6f6e68">0.1</text>
+<line x1="394.0" y1="50" x2="394.0" y2="366" stroke="#e3e2dc"/>
+<text x="394.0" y="382" text-anchor="middle" fill="#6f6e68">1</text>
+<line x1="488.0" y1="50" x2="488.0" y2="366" stroke="#e3e2dc"/>
+<text x="488.0" y="382" text-anchor="middle" fill="#6f6e68">10</text>
+<line x1="582.0" y1="50" x2="582.0" y2="366" stroke="#e3e2dc"/>
+<text x="582.0" y="382" text-anchor="middle" fill="#6f6e68">100</text>
+<line x1="676.0" y1="50" x2="676.0" y2="366" stroke="#e3e2dc"/>
+<text x="676.0" y="382" text-anchor="middle" fill="#6f6e68">1000</text>
+<line x1="770.0" y1="50" x2="770.0" y2="366" stroke="#e3e2dc"/>
+<text x="770.0" y="382" text-anchor="middle" fill="#6f6e68">10000</text>
+<text x="290" y="74" text-anchor="end" fill="#121212">Q1 Monthly avg close by sector</text>
+<rect x="300" y="56" width="351.1" height="14" fill="#1b365d"/>
+<text x="655.1" y="67" fill="#6f6e68">543.9</text>
+<rect x="300" y="70" width="186.0" height="14" fill="#c98a00"/>
+<text x="490.0" y="81" fill="#6f6e68">9.5</text>
+<text x="860" y="73" text-anchor="end" font-weight="700" fill="#121212">57.1×</text>
+<text x="290" y="124" text-anchor="end" fill="#121212">Q2 Rolling 20-day average</text>
+<rect x="300" y="106" width="432.5" height="14" fill="#1b365d"/>
+<text x="736.5" y="117" fill="#6f6e68">3,993.8</text>
+<rect x="300" y="120" width="273.5" height="14" fill="#c98a00"/>
+<text x="577.5" y="131" fill="#6f6e68">81.2</text>
+<text x="860" y="123" text-anchor="end" font-weight="700" fill="#121212">49.2×</text>
+<text x="290" y="174" text-anchor="end" fill="#121212">Q3 Top 20 daily movers in a year</text>
+<rect x="300" y="156" width="322.6" height="14" fill="#1b365d"/>
+<text x="626.6" y="167" fill="#6f6e68">270.2</text>
+<rect x="300" y="170" width="157.8" height="14" fill="#c98a00"/>
+<text x="461.8" y="181" fill="#6f6e68">4.8</text>
+<text x="860" y="173" text-anchor="end" font-weight="700" fill="#121212">56.6×</text>
+<text x="290" y="224" text-anchor="end" fill="#121212">Q4 Annualized volatility per stock-year</text>
+<rect x="300" y="206" width="344.2" height="14" fill="#1b365d"/>
+<text x="648.2" y="217" fill="#6f6e68">458.6</text>
+<rect x="300" y="220" width="196.0" height="14" fill="#c98a00"/>
+<text x="500.0" y="231" fill="#6f6e68">12.2</text>
+<text x="860" y="223" text-anchor="end" font-weight="700" fill="#121212">37.7×</text>
+<text x="290" y="274" text-anchor="end" fill="#121212">Q5 Pair return correlation, one sector-year</text>
+<rect x="300" y="256" width="370.4" height="14" fill="#1b365d"/>
+<text x="674.4" y="267" fill="#6f6e68">871.4</text>
+<rect x="300" y="270" width="199.2" height="14" fill="#c98a00"/>
+<text x="503.2" y="281" fill="#6f6e68">13.2</text>
+<text x="860" y="273" text-anchor="end" font-weight="700" fill="#121212">66.2×</text>
+<text x="290" y="324" text-anchor="end" fill="#121212">C1 Control: one stock's full history (point lookup)</text>
+<rect x="300" y="306" width="93.0" height="14" fill="#1b365d"/>
+<text x="397.0" y="317" fill="#6f6e68">1.0</text>
+<rect x="300" y="320" width="75.8" height="14" fill="#c98a00"/>
+<text x="379.8" y="331" fill="#6f6e68">0.6</text>
+<text x="860" y="323" text-anchor="end" font-weight="700" fill="#121212">1.5×</text>
+</svg>

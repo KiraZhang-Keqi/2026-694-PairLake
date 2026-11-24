@@ -21,6 +21,7 @@ x-airflow-common: &airflow-common
     - ../dq:/opt/airflow/dq
     - ../config:/opt/airflow/config
     - ../warehouse:/opt/airflow/warehouse
+    - ../experiments:/opt/airflow/experiments   # benchmark scripts + results (#49)
     - ../data:/opt/airflow/data   # local run output (failed-ticker CSVs); git-ignored
     - ./scripts:/opt/airflow/scripts
     - warehouse:/opt/warehouse
