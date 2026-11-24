@@ -54,6 +54,25 @@ def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
             "staging contract violated: duplicate ticker-date observations"
         )
 
+    priced_tickers = prices.select("ticker").distinct()
+
+    invalid_sector_mappings = (
+        sectors
+        .join(priced_tickers, "ticker", "inner")
+        .filter(
+            F.col("sector").isNull()
+            | (F.trim(F.col("sector")) == "")
+        )
+        .limit(1)
+        .count()
+    )
+
+    if invalid_sector_mappings:
+        raise ValueError(
+            "security master contains null or blank sector mappings "
+            "for priced tickers"
+        )
+
     conflicting_sectors = (
         sectors
         .groupBy("ticker")

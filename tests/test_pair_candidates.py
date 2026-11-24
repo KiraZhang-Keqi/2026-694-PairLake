@@ -90,8 +90,8 @@ def test_invalid_price_blocks(spark):
 
 
 def test_missing_return_history_is_not_overcounted(spark):
-    # EXPECTED TO FAIL UNTIL #39 USES VALID PAIRED RETURNS FOR n_obs.
-    # A and B have six matching price rows but only two matching returns.
+    # Verify that missing returns are excluded from the paired-return
+    # count, even when aligned price observations are available.
     rows = []
     for i, (a, b) in enumerate([
         (0.01, 0.02), (0.03, 0.06),
@@ -253,3 +253,42 @@ def test_screening_parquet_roundtrip(spark, tmp_path):
     assert abs(row.corr - 1.0) < 1e-10
     assert row.reject_reason is None
     assert row.stage_reached == "correlated"
+
+
+def test_null_sector_mapping_conflict_blocks(spark):
+    """A priced ticker with NULL and valid sectors must be rejected."""
+
+    from pyspark.sql import functions as F
+
+    # Minimal staging prices for two tickers.
+    prices = spark.createDataFrame(
+        [
+            ("A", "2023-01-03", 0.01, 100.0, "v1"),
+            ("B", "2023-01-03", 0.02, 200.0, "v1"),
+            ("A", "2023-01-04", 0.03, 103.0, "v1"),
+            ("B", "2023-01-04", 0.04, 208.0, "v1"),
+        ],
+        ["ticker", "trade_date", "ret_1d", "adj_close", "variant_id"],
+    ).withColumn("trade_date", F.to_date("trade_date"))
+
+    # A has both a legitimate sector and a NULL mapping.
+    sectors = spark.createDataFrame(
+        [
+            ("A", "Technology"),
+            ("A", None),
+            ("B", "Technology"),
+        ],
+        ["ticker", "sector"],
+    )
+
+    with pytest.raises(ValueError, match="null or blank sector mappings"):
+        screen_pairs(
+            prices,
+            sectors,
+            variant_id="v1",
+            run_id="test-null-sector",
+            formation_start="2023-01-03",
+            formation_end="2023-01-04",
+            corr_threshold=0.0,
+            min_observations=2,
+        )
