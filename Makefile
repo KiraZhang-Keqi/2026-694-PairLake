@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps check smoke meta
+.PHONY: up down reset logs ps check smoke meta bench-row-col
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -35,3 +35,8 @@ smoke:
 meta:
 	$(COMPOSE) exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < warehouse/meta_ddl.sql
 	$(COMPOSE) exec -T airflow-scheduler python -m dq.meta_log register
+
+# #49: row store (PostgreSQL) vs. column store (DuckDB) on fact_daily_price -> experiments/row_vs_column/results/
+#      make bench-row-col ARGS="--securities 500 --years 5"   |   ARGS="--source warehouse" once #37 is loaded
+bench-row-col:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
