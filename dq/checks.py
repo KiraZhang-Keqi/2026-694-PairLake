@@ -33,6 +33,7 @@ class Check:
 
     name = "check"
     row_level = True
+    issue_per_row = False  # log one issue per (ticker, trade_date) instead of one per ticker with a date range
 
     def __init__(self, severity="major", action="warn", name=None, table=None):
         if severity not in SEVERITIES or action not in ACTIONS:
@@ -170,6 +171,7 @@ class PriceJump(Check):
     """|ret_1d| > threshold (#30). Rows where `exempt_col` is true (split on that day) are not failures."""
 
     name = "price_jump"
+    issue_per_row = True  # #30: each flag is one DQ issue (a range would cover the good days between two jumps)
 
     def __init__(self, threshold=0.4, ret_col="ret_1d", exempt_col=None, **kw):
         super().__init__(**kw)

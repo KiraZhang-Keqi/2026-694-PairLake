@@ -14,6 +14,7 @@ import traceback
 from dq import meta_log
 from dq.runner import DQBlocked
 from dq.variants import get_variant
+from spark_jobs.common.partitions import clear_stale_partitions, days_in
 
 LAKE = "s3a://lake"
 
@@ -67,10 +68,16 @@ def run(task, args, body, spark_app=None):
         spark.stop()
 
 
-def write_partitions(df, path, sort_cols=("ticker", "trade_date"), partition_col="dt"):
-    """One file per dt partition, rows sorted; only the partitions present in df are replaced."""
+def write_partitions(df, path, sort_cols=("ticker", "trade_date"), partition_col="dt", window=None):
+    """One file per dt partition, rows sorted; only the partitions present in df are replaced. With window=(start, end)
+    the partitions of that window that df does not contain are removed too (stale rows of an earlier run).
+    Pass a cached / checkpointed df."""
     (df.repartition(partition_col).sortWithinPartitions(*sort_cols)
      .write.mode("overwrite").partitionBy(partition_col).parquet(path))
+    if window:
+        removed = clear_stale_partitions(df.sparkSession, path, *window, keep=days_in(df, partition_col))
+        if removed:
+            print(f"  removed {len(removed)} stale partitions under {path}: {removed[0]}..{removed[-1]}", flush=True)
 
 
 def latest_snapshot(spark, path):

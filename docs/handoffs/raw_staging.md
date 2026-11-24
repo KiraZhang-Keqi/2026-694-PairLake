@@ -59,17 +59,22 @@ try number) resets that meta row instead of failing. Raw ingestion uses the run_
 | 1c | `extract_securities` (can be weekly) | `python -m ingestion.securities R` | `raw/securities/`, `raw/ticker_changes/` | runs + `sector_coverage`, `delisted_price_coverage` |
 | 2 | `validate_schema` | `python -m dq.raw_checks --stage schema --source yfinance R` | `quarantine/raw/prices/…/schema_matches/` on failure | runs + `schema_matches`, `row_count_gt` per file — **block** |
 | 3 | `quality_checks_raw` | `python -m dq.raw_checks --stage quality --source yfinance R` | `quarantine/raw/prices/…/not_null/` | runs + `not_null`, `unique_key`, `value_between`, `high_low_consistent`, `failed_tickers_pct` |
-| 4a | `spark_clean_adjust` (1/2) | `spark-submit /opt/airflow/spark_jobs/clean_prices.py V --date {{ ds }} R` | `processed/prices_clean/variant_id=…/dt={{ ds }}/`, `quarantine/staging/…` | runs + `schema_matches` (block), `unique_key`, `not_null`, `positive_price` |
+| 4a | `spark_clean_adjust` (1/2) | `spark-submit /opt/airflow/spark_jobs/clean_prices.py V --date {{ ds }} R` | `processed/prices_clean/variant_id=…/dt={{ ds }}/`, `quarantine/staging/…` | runs + `schema_matches` (block), `not_null_key`, `unique_key`, `not_null`, `positive_price` |
 | 4b | `spark_clean_adjust` (2/2) | `spark-submit /opt/airflow/spark_jobs/adjust_prices.py V --date {{ ds }} R` | `processed/prices/variant_id=…/dt={{ ds }}/`, `processed/flags/big_moves/…`, `quarantine/staging/…` | runs + `universe_filter`/`after_delist`, `price_jump`, `security_unknown`, final `not_null`/`unique_key` (block) |
 | 5 | `quality_checks_staging` | `spark-submit /opt/airflow/spark_jobs/trading_calendar.py check V --start {{ macros.ds_add(ds, -30) }} --end {{ ds }} R` | — | runs + one `missing_days` row per gap, `missing_days_pct` |
-| 6 | `load_duckdb` | Maggie's `warehouse/load_prices.py V --date {{ ds }}` (#33) | DuckDB | runs |
+| 6 | `load_duckdb` | Maggie's `warehouse/load_prices.py V --start <previous trading day> --end {{ ds }}` (#33; see the gap note below) | DuckDB | runs |
 | 7 | `update_metadata` | `python -m dq.variants --check` + `meta_log.log_run_end` of the DAG-level run | — | `pipeline_runs` |
 
 Notes:
 * 4a and 4b can be one Airflow task (`bash -c "clean ... && adjust ..."`) or two; two give separate retries.
   Both are per variant; fan out with one task per variant id from `config/variants.yml`.
 * `--date` / `--start --end` are inclusive. `adjust_prices` reads 30 days before the window (`--lookback-days`) so
-  `ret_1d` and `ffill_1` are right on the first day; it writes only the window.
+  `ret_1d` and `ffill_1` are right on the first day.
+* **Gaps in daily runs:** a missing day can only be filled when the next row arrives. For variants with `ffill_1` a run
+  for day *t* therefore also rewrites the previous trading day. Load both days into DuckDB (task 6), otherwise filled
+  rows never reach the warehouse. Issues on that day are logged again under the new run_id.
+* **New split:** `split_factor` / `adj_close` of every earlier day change when a split happens. Re-run the variant's full
+  window when `corporate_actions` brings a new split; a daily run alone leaves the older partitions on the old factor.
 * Task 5 needs a window: a gap is only visible between two rows. With a 30-day window every daily run re-logs the
   open gaps of the last 30 days under its own run_id (expected; #69 should de-duplicate on `(ticker, date_from,
   date_to, variant_id)`).
@@ -236,11 +241,11 @@ wide = con.sql("""
 | # | Question / blocker | Owner | Needed for |
 |---|---|---|---|
 | 1 | **`TIINGO_API_KEY` and `SEC_USER_AGENT` are not in `infra/.env` yet.** Without them: no `tiingo_clean_survivors` data (#73), no SIVB/SBNY history for pit, SEC sectors not ingested (#27 DoD), Tiingo limits unverified (#18). Code is ready; one run each. | Kira | #18, #26, #27, #73, #53 |
-| 2 | `price_jump` in the clean profile quarantines **genuine** > 40 % moves (APP, ARM, WAL, …) and `ffill_1` then fills them with `ret_1d = 0`. Keep (contract as written), or quarantine only jumps that reverse the next day / have no news? | Anjaneya (D) with Maggie (contract) | #39–#43 results |
+| 2 | `price_jump` in the clean profile quarantines **genuine** > 40 % moves (APP, ARM, WAL, …) and `ffill_1` then fills them with `ret_1d = 0`. **The jump does not disappear: it moves to the next real row, unflagged** (ARM 2024-02-08 +48 % → 2024-02-09 +50 %). Final output still has 9 rows with abs(`ret_1d`) > 40 % in `yf_clean_survivors` and 11 in `yf_clean_pit`. Only warning is no full answer either: #72 (missing split) and #74 (×100 price) need a quarantine. Proposal: use the #54 classes (real market move → warn and keep; data error / missing split → quarantine). | Anjaneya (D) with Maggie (contract) | #39–#43 results |
 | 3 | SIC 4900–4999 = Utilities puts pipelines and refuse companies with power utilities (GICS: Energy / Industrials). Keep the #19 rule or split? | Anjaneya | #39 pair generation |
 | 4 | Point-in-time variant gets SIVB/SBNY pre-delist history only from Tiingo. Allow a mixed-source pit variant (`yf_clean_pit` + Tiingo for missing delisted names), or keep sources pure? | Anjaneya (#53) + Maggie | #53 survivorship |
 | 5 | Daily gap check needs a window (30 days proposed) and re-logs open gaps every run. OK for #69 if it de-duplicates on `(variant_id, ticker, date_from, date_to)`? | Tanvi + Maggie | #35, #69 |
 | 6 | Run `corporate_actions` and `securities` daily (2 min) or weekly? Splits announced between runs are still caught by the "known at ingestion" rule only if actions are at least as fresh as prices. Recommendation: daily for actions, weekly for securities. | Tanvi | #35 |
 | 7 | Run-id convention for per-variant tasks (above) | Tanvi | #35 |
-| 8 | Known limitation: if a re-run produces **no** rows for a `dt` that had rows before (e.g. a ticker set shrinks to zero on a date), the old partition stays (dynamic overwrite only replaces partitions it writes). Not hit in practice; fix = delete the window's partitions first. | Kira | #36 |
+| 8 | Fixed 2026-11-24 (#30): a re-run that produces no rows for a `dt` now removes the old partition. It had been hit: `big_moves` of `yf_raw_survivors` kept 41 FRCB rows of an earlier run. | Kira | #36 |
 | 9 | yfinance drops the whole history of companies acquired later (CMA, QRVO, SEE, DAY, WBD return 0 rows today). Keep the 2026-10-20 raw ingestion; never rebuild raw from a fresh download for the dev window. | everyone | reproducibility |
