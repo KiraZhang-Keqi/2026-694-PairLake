@@ -31,6 +31,12 @@ check:
 smoke:
 	$(COMPOSE) exec airflow-scheduler spark-submit /opt/airflow/scripts/spark_s3a_smoke.py
 
+# #50: partition pruning + sort-based row-group skipping (DuckDB) -> experiments/partitioning/results/
+#      make bench-partitioning ARGS="--copies 10 --runs 3"
+.PHONY: bench-partitioning
+bench-partitioning:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/partitioning/bench.py $(ARGS)
+
 # #24: create/upgrade the meta schema (idempotent; init.sql only runs on an empty volume)
 #      and register every contract dataset in meta.dataset_registry
 meta:
