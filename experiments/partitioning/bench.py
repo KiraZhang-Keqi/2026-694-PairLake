@@ -69,13 +69,14 @@ def timed(sql):
     return seconds, [tuple(round(v, 6) if isinstance(v, float) else v for v in r) for r in result]
 
 
-def run_group(part, queries, runs, rows):
+def run_group(part, queries, runs, rows, pause=0.0):
     """queries: {label: (sql, extra columns)}; all must return the same result."""
     labels, stats = list(queries), {k: explain(sql) for k, (sql, _) in queries.items()}
     results = {}
     for i in range(runs + 1):  # run 0 = warm-up
         for k in labels[i % len(labels):] + labels[:i % len(labels)]:
             seconds, result = timed(queries[k][0])
+            time.sleep(pause)  # not timed: lets the network ports of ~1,000 connections free up
             assert results.setdefault("result", result) == result, (part, k, results["result"], result)
             rows.append({"part": part, "layout_or_filter": k, "run": i, "seconds": round(seconds, 4), **stats[k],
                          "row_groups_read": None, "row_groups_total": None, **queries[k][1]})
@@ -106,6 +107,7 @@ def main():
     p.add_argument("--ticker", default="NVDA")
     p.add_argument("--copies", type=int, default=30, help="copies of the variant in part B")
     p.add_argument("--runs", type=int, default=7)
+    p.add_argument("--pause", type=float, default=5, help="seconds after each timed part-A query (network ports)")
     p.add_argument("--out", type=Path, default=HERE / "results")
     args = p.parse_args()
 
@@ -116,9 +118,9 @@ def main():
     agg = "SELECT count(*), avg(adj_close), sum(volume)"
     between = f"BETWEEN DATE '{MONTH[0]}' AND DATE '{MONTH[1]}'"
     run_group("A month", {"with dt filter": (f"{agg} FROM {src} WHERE dt {between}", {}),
-                          "without dt filter": (f"{agg} FROM {src} WHERE trade_date {between}", {})}, args.runs, rows)
+                          "without dt filter": (f"{agg} FROM {src} WHERE trade_date {between}", {})}, args.runs, rows, args.pause)
     run_group("A one ticker", {"dt-partitioned files": (f"{agg} FROM {src} WHERE ticker = '{args.ticker}'", {})},
-              args.runs, rows)
+              args.runs, rows, args.pause)
 
     fs = s3fs.S3FileSystem(key=os.environ["MINIO_ROOT_USER"], secret=os.environ["MINIO_ROOT_PASSWORD"],
                            client_kwargs={"endpoint_url": os.getenv("MINIO_ENDPOINT", "http://minio:9000")})
