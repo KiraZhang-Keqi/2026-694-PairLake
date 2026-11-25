@@ -13,6 +13,7 @@ const VARIANT = {
   yf_clean_survivors: "Fully cleaned",
   yf_clean_pit: "Cleaned + delisted stocks kept",
   tiingo_clean_survivors: "Cleaned, Tiingo as source",
+  tiingo_clean_pit: "Cleaned, Tiingo, delisted stocks kept",
 };
 const CHECK = {
   price_jump: "Price jump / split", missing_days: "Missing trading days", ticker_change: "Ticker change (FB → META)",
