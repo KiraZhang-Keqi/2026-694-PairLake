@@ -96,7 +96,7 @@ s3://lake/processed/prices/variant_id=<variant_id>/dt=YYYY-MM-DD/part-*.parquet
 | `adj_close` | DOUBLE | no | analysis price: `close / split_factor` if `split_adjust`, else `= close` |
 | `volume` | BIGINT | no | unadjusted shares; `0` on filled rows |
 | `split_factor` | DOUBLE | no | cumulative split ratio of all splits **after** `trade_date` (1.0 after the last split) |
-| `ret_1d` | DOUBLE | yes | `adj_close / lag(adj_close) − 1` over `ticker ORDER BY trade_date`; null on a ticker's first row |
+| `ret_1d` | DOUBLE | yes | `adj_close / lag(adj_close) − 1` over `ticker ORDER BY trade_date`; null on a ticker's first row and on the first real row after a quarantined `price_jump` |
 | `is_filled` | BOOLEAN | no | true if the row was created by the gap policy |
 | `variant_id` | STRING | no | partition value repeated as a column |
 | `run_id` | STRING | no | FK → `meta.pipeline_runs.run_id` |
@@ -149,6 +149,13 @@ Check after adjustment (#30): `price_jump` — `|ret_1d| > 40 %` on a day **with
 row written to `processed/flags/big_moves/variant_id=<id>/` and logged (severity major; action `quarantine`
 when `dq_exclusions` is on, `warn` otherwise). Jumps that coincide with a split are expected in the raw
 profile and logged as `warn` with `reason = split_not_adjusted`.
+
+**Reviewed jumps (#54).** `config/price_jump_reviews.csv` (written by `experiments/split_detection/classify.py`, editable
+by hand) holds one verdict per `(ticker, trade_date)`: `real_move`, `data_error`, `missing_split` or `unconfirmed`. A
+`real_move` (a second source shows the same return and no split) is kept in every profile and logged as `warn` with
+`reason = confirmed_move`. Every other jump without a split is handled as above, so an unreviewed jump is still
+quarantined in the clean profile. After a quarantined jump, the next real row of the ticker has `ret_1d = null`: the
+return would span the removed row and repeat the jump. `adj_close` is not changed, so a level shift stays in the prices.
 
 ### Missing days
 
@@ -237,3 +244,4 @@ partitions it produced (same idempotency rule as the output). Rows with a null `
 | 2026-10-20 | Fifth variant named `tiingo_clean_survivors` (#18 decision). |
 | 2026-10-20 | Approved by A/B (Kira). Added [Jobs](#jobs) (clean → adjust, internal `processed/prices_clean/`); `not_null` covers every non-null output column; universe filter matches `successor_ticker`, survivors drop is logged not quarantined, `security_unknown`; quarantine and big-moves `dt` = `trade_date` (idempotent re-runs); calendar has one row per calendar day; note that ticker mapping is a no-op on yfinance. |
 | 2026-11-24 | #30 fixes: `schema_matches` runs on the raw columns; new `not_null_key`; `price_jump` logs one issue per `(ticker, trade_date)`; `ffill_<n>` runs also rewrite the `n` trading days before `start`; stale partitions of the window are removed; job 0/3 file name corrected to `trading_calendar.py`. |
+| 2026-11-25 | `price_jump`: reviewed real moves are kept (`config/price_jump_reviews.csv`, #54); `ret_1d` is null on the first real row after a quarantined jump. Decided by Kira; not yet confirmed by the consumers (Anjaneya, Maggie). |
