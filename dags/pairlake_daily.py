@@ -1,4 +1,4 @@
-"""Issue #35: the PairLake daily data pipeline (DAG v1).
+"""Issue #35: the PairLake daily data pipeline (DAG v2).
 
 The DAG deliberately connects the existing CLI contracts rather than
 duplicating ingestion, DQ, Spark, or warehouse logic.
@@ -7,31 +7,26 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
+from airflow.operators.empty import EmptyOperator
+from airflow.operators.python import BranchPythonOperator, PythonOperator
+from airflow.utils.trigger_rule import TriggerRule
 
-
-def _logical_date(context):
-    dag_run = context.get("dag_run")
-    if dag_run is not None:
-        return str(dag_run.logical_date.date())
-    task_instance = context.get("task_instance")
-    if task_instance is not None:
-        return str(task_instance.execution_date.date())
-    return datetime.now().date().isoformat()
-
-
-def _try_number(context):
-    task_instance = context.get("task_instance")
-    if task_instance is None:
-        return 1
-    return getattr(task_instance, "try_number", 1)
-
-
-def _failure_status(context):
-    exception = context.get("exception")
-    text = repr(exception).lower() if exception is not None else ""
-    if "exit code 2" in text or "exit status 2" in text or "status 2" in text:
-        return "blocked"
-    return "failed"
+from pairlake_dag_common import (
+    DEFAULT_ARGS,
+    _failure_status,
+    _try_number,
+    _variant_from_context,
+    pipeline_failure_callback,
+)
+from pairlake_windows import (
+    daily_branch_target,
+    get_successful_formation,
+    lake_dates_and_price_dates,
+    pair_stats_output_exists,
+    record_successful_formation,
+    select_formation_window,
+    weekly_branch_target,
+)
 
 
 def _should_record_final_failure(context):
@@ -41,25 +36,6 @@ def _should_record_final_failure(context):
     task = getattr(task_instance, "task", None)
     max_tries = getattr(task, "max_tries", 0)
     return _try_number(context) > max_tries
-
-
-def _variant_from_context(context):
-    params = context.get("params")
-    if isinstance(params, dict) and params.get("variant"):
-        return params["variant"]
-
-    dag_run = context.get("dag_run")
-    conf = getattr(dag_run, "conf", None) if dag_run is not None else None
-    if isinstance(conf, dict) and conf.get("variant"):
-        return conf["variant"]
-    params = getattr(dag_run, "conf", None) if dag_run is not None else None
-    if isinstance(params, dict) and params.get("params"):
-        variant = params["params"].get("variant")
-        if variant:
-            return variant
-    return "yf_raw_survivors"
-
-
 HOLIDAY_GUARD = (
     "python -c \"import datetime as dt, pandas_market_calendars as m; "
     "d=dt.date.fromisoformat('{{ ds }}'); "
@@ -68,30 +44,55 @@ HOLIDAY_GUARD = (
 )
 
 
-def pipeline_failure_callback(context):
-    """Record a task's final result without recording intermediate retries.
+def _select_weekly_window(**context):
+    variant = _variant_from_context(context)
+    trading_dates, available_dates = lake_dates_and_price_dates(variant)
+    return select_formation_window(context["ds"], trading_dates, available_dates)
 
-    Airflow calls failure callbacks for retryable task failures.  A task is
-    considered final when its current try number is greater than max_tries.
-    """
-    from dq.failure import record_final_pipeline_failure
 
-    record_final_pipeline_failure(
-        context,
-        logical_date=_logical_date(context),
-        try_number=_try_number(context),
-        variant=_variant_from_context(context),
-        status=_failure_status(context),
+def _weekly_screening_branch(**context):
+    if datetime.fromisoformat(context["ds"]).weekday() != 0:
+        return "skip_weekly_screening"
+    variant = _variant_from_context(context)
+    trading_dates, _ = lake_dates_and_price_dates(variant)
+    return weekly_branch_target(context["ds"], trading_dates)
+
+
+def _record_successful_window(**context):
+    from airflow.models import Variable
+
+    marker = context["ti"].xcom_pull(task_ids="select_weekly_window")
+    if marker is None:
+        raise RuntimeError("weekly screening completed without a formation window")
+    return record_successful_formation(
+        _variant_from_context(context),
+        context["ds"],
+        marker,
+        lambda key, value: Variable.set(key, value, serialize_json=True),
     )
 
 
-DEFAULT_ARGS = {
-    "owner": "A",
-    "retries": 2,
-    "retry_delay": timedelta(minutes=5),
-    "execution_timeout": timedelta(hours=2),
-    "on_failure_callback": pipeline_failure_callback,
-}
+def _resolve_formation_window(**context):
+    from airflow.models import Variable
+
+    variant = _variant_from_context(context)
+    return get_successful_formation(
+        variant,
+        context["ds"],
+        lambda key: Variable.get(key, default_var=None, deserialize_json=True),
+        pair_stats_output_exists,
+    )
+
+
+def _daily_analysis_branch(**context):
+    marker = context["ti"].xcom_pull(task_ids="resolve_formation_window")
+    if marker is None:
+        return "skip_daily_signals_backtest"
+    variant = _variant_from_context(context)
+    trading_dates, available_dates = lake_dates_and_price_dates(variant)
+    return daily_branch_target(
+        context["ds"], trading_dates, available_dates, has_formation=True
+    )
 
 
 with DAG(
@@ -210,7 +211,7 @@ with DAG(
         execution_timeout=timedelta(hours=2),
         bash_command=(
             "python /opt/airflow/warehouse/load_prices.py "
-            "--variant {{ params.variant }} --date {{ ds }} "
+            "--variant {{ params.variant }} --start {{ macros.ds_add(ds, -7) }} --end {{ ds }} "
             "--run-id pairlake_daily.load_duckdb.{{ ds }}.{{ ti.try_number }}"
         ),
     )
@@ -220,6 +221,107 @@ with DAG(
         bash_command=(
             "python -m dq.meta_log register "
             "&& python -m dq.variants --check"
+        ),
+    )
+
+    weekly_screening_branch = BranchPythonOperator(
+        task_id="weekly_screening_branch",
+        python_callable=_weekly_screening_branch,
+    )
+
+    select_weekly_window = PythonOperator(
+        task_id="select_weekly_window",
+        python_callable=_select_weekly_window,
+        execution_timeout=timedelta(minutes=30),
+    )
+
+    skip_weekly_screening = EmptyOperator(task_id="skip_weekly_screening")
+
+    spark_pair_screening = BashOperator(
+        task_id="spark_pair_screening",
+        execution_timeout=timedelta(hours=3),
+        bash_command=(
+            "spark-submit /opt/airflow/spark_jobs/pair_candidates.py "
+            "--variant {{ params.variant }} "
+            "--formation-start {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_start'] }} "
+            "--formation-end {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_end'] }} "
+            "--run-id pairlake_daily.spark_pair_screening.{{ ds }}.{{ ti.try_number }} "
+            "&& spark-submit /opt/airflow/spark_jobs/pair_cointegration.py "
+            "--variant {{ params.variant }} "
+            "--formation-start {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_start'] }} "
+            "--formation-end {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_end'] }}"
+        ),
+    )
+
+    record_weekly_formation = PythonOperator(
+        task_id="record_weekly_formation",
+        python_callable=_record_successful_window,
+    )
+
+    resolve_formation_window = PythonOperator(
+        task_id="resolve_formation_window",
+        python_callable=_resolve_formation_window,
+        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+    )
+
+    daily_analysis_branch = BranchPythonOperator(
+        task_id="daily_analysis_branch",
+        python_callable=_daily_analysis_branch,
+    )
+
+    skip_daily_signals_backtest = EmptyOperator(task_id="skip_daily_signals_backtest")
+
+    spark_signals_backtest = BashOperator(
+        task_id="spark_signals_backtest",
+        execution_timeout=timedelta(hours=3),
+        bash_command=(
+            "spark-submit /opt/airflow/spark_jobs/pair_backtest.py "
+            "--variant {{ params.variant }} "
+            "--formation-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }} "
+            "--formation-end {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_end'] }} "
+            "--test-start {{ ds }} --test-end {{ ds }}"
+        ),
+    )
+
+    finalize_pair_funnel = BashOperator(
+        task_id="finalize_pair_funnel",
+        execution_timeout=timedelta(hours=2),
+        bash_command=(
+            "spark-submit /opt/airflow/spark_jobs/finalize_pair_funnel.py "
+            "--variant {{ params.variant }} "
+            "--formation-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }} "
+            "--formation-end {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_end'] }} "
+            "--test-start {{ ds }} --test-end {{ ds }}"
+        ),
+    )
+
+    load_curated = BashOperator(
+        task_id="load_curated",
+        execution_timeout=timedelta(hours=2),
+        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+        bash_command=(
+            "python /opt/airflow/warehouse/load_curated.py "
+            "--variant {{ params.variant }} "
+            "--run-id pairlake_daily.load_curated.{{ ds }}.{{ ti.try_number }}"
+        ),
+    )
+
+    dq_impact = BashOperator(
+        task_id="dq_impact",
+        execution_timeout=timedelta(hours=1),
+        bash_command=(
+            "python -m dq.impact "
+            "--run-id pairlake_daily.dq_impact.{{ ds }}.{{ ti.try_number }}"
+        ),
+    )
+
+    quality_checks_curated = BashOperator(
+        task_id="quality_checks_curated",
+        execution_timeout=timedelta(hours=1),
+        bash_command=(
+            "python /opt/airflow/warehouse/quality_curated.py "
+            "--variant {{ params.variant }} "
+            "--run-id pairlake_daily.quality_checks_curated.{{ ds }}.{{ ti.try_number }}"
         ),
     )
 
@@ -236,3 +338,13 @@ with DAG(
         >> load_duckdb
         >> update_metadata
     )
+
+    update_metadata >> weekly_screening_branch
+    weekly_screening_branch >> [select_weekly_window, skip_weekly_screening]
+    select_weekly_window >> spark_pair_screening >> record_weekly_formation
+    [record_weekly_formation, skip_weekly_screening] >> resolve_formation_window
+    resolve_formation_window >> daily_analysis_branch
+    daily_analysis_branch >> [spark_signals_backtest, skip_daily_signals_backtest]
+    spark_signals_backtest >> finalize_pair_funnel >> load_curated
+    skip_daily_signals_backtest >> load_curated
+    load_curated >> dq_impact >> quality_checks_curated

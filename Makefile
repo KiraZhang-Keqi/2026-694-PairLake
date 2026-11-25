@@ -76,3 +76,9 @@ idempotency-backfill:
 # #38: focused fault-injection unit tests
 failure-tests:
 	python -m unittest tests.test_failure_handling tests.test_idempotency_counts -v
+
+# #52: data skew in pair generation (size-aware partitions, salting) -> experiments/skew/results/
+#      make bench-skew ARGS="--start 2021-01-01 --end 2021-12-31 --runs 1"
+.PHONY: bench-skew
+bench-skew:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/skew/bench.py $(ARGS)
