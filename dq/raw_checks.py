@@ -46,7 +46,21 @@ class FailedTickersPct(Check):
 def schema_stage(files, fs, run_id, dataset_id, quarantine):
     rows = 0
     for f in files:
-        table = pq.read_table(f, filesystem=fs)
+        try:
+            table = pq.read_table(f, filesystem=fs)
+        except Exception as e:
+            check = SchemaMatches(EXPECTED, severity="critical", action="block")
+            result = CheckResult(False, 0, 1, None,
+                                 {"parquet_error": repr(e), "file": f})
+            meta_log.log_check(
+                run_id, dataset_id, "schema_matches", "critical", "block", False,
+                rows_checked=0, rows_failed=1, detail=result.detail,
+                quarantine_path=quarantine(check),
+            )
+            dest = quarantine(check).removeprefix("s3://") + f.rsplit("/", 1)[1]
+            fs.copy(f, dest)
+            log.error("corrupt/unreadable Parquet %s -> copied to s3://%s", f, dest)
+            raise DQBlocked(check, result)
         checks = [SchemaMatches(EXPECTED, severity="critical", action="block"),
                   RowCountGt(0, severity="major", action="block")]
         try:

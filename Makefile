@@ -1,5 +1,5 @@
 .PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
-.PHONY: up down reset logs ps check smoke meta bench-row-col
+.PHONY: up down reset logs ps check smoke meta bench-row-col failure-tests
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -64,3 +64,7 @@ dashboard:
 #      make bench-row-col ARGS="--securities 500 --years 5"   |   ARGS="--source warehouse" once #37 is loaded
 bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
+
+# #38: focused fault-injection unit tests
+failure-tests:
+	python -m unittest tests.test_failure_handling tests.test_idempotency_counts -v

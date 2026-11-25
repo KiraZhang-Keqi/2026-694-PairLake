@@ -46,6 +46,11 @@ YF_COLUMNS = {"Open": "open", "High": "high", "Low": "low", "Close": "close", "A
               "Volume": "volume", "Dividends": "dividends", "Stock Splits": "stock_splits"}
 FAILED_DIR = ROOT / "data" / "ingestion" / "failed_tickers"
 FETCH_COLS = ["ticker", "trade_date", *YF_COLUMNS.values()]  # what every fetcher returns, also when empty
+TIINGO_API_URL = os.environ.get(
+    "TIINGO_API_URL",
+    "https://api.tiingo.com/tiingo/daily/{ticker}/prices",
+)
+TIINGO_TIMEOUT_SECONDS = float(os.environ.get("TIINGO_TIMEOUT_SECONDS", "30"))
 
 
 def fetch_yfinance(tickers, start, end):
@@ -70,9 +75,22 @@ def fetch_tiingo(tickers, start, end):
         raise RuntimeError("TIINGO_API_KEY is not set in infra/.env")
     frames = []
     for t in tickers:
-        r = requests.get(f"https://api.tiingo.com/tiingo/daily/{t.lower()}/prices",
-                         params={"startDate": start.isoformat(), "endDate": end.isoformat(), "format": "json"},
-                         headers={"Authorization": f"Token {token}"}, timeout=30)
+        url = TIINGO_API_URL.format(ticker=t.lower(), ticker_upper=t.upper())
+
+        def request_tiingo():
+            return requests.get(
+                url,
+                params={"startDate": start.isoformat(), "endDate": end.isoformat(), "format": "json"},
+                headers={"Authorization": f"Token {token}"},
+                timeout=TIINGO_TIMEOUT_SECONDS,
+            )
+
+        r = with_retry(
+            request_tiingo,
+            tries=3,
+            base_delay=0.01,
+            what=f"Tiingo request {t}",
+        )
         if r.status_code == 404:  # unknown ticker: not an error of the run, just no data
             continue
         if r.status_code == 429:
@@ -186,14 +204,24 @@ def main(argv=None):
             csv = write_failed_csv(failed, args.source, day, run_id)
             note = f"failed tickers {len(failed)}/{len(tickers)} ({failed_pct:.1%}): {', '.join(t for t, _ in failed)}"
             log.warning("%s -> %s", note, csv)
-        blocked = rows_out == 0 and trading_days(args.start, args.end) > 0
+        trading_count = trading_days(args.start, args.end)
+        failed_due_to_error = any(
+            reason.startswith("batch error:")
+            or reason.startswith("error:")
+            for _, reason in failed
+        )
+        failed_run = rows_out == 0 and trading_count > 0 and failed_due_to_error
+        blocked = rows_out == 0 and trading_count > 0 and not failed_run
         meta_log.log_check(run_id, dataset_id, "row_count_gt", "major", "block" if blocked else "warn",
                            not blocked, rows_checked=rows_out, rows_failed=0, detail={"min_rows": 1})
         meta_log.log_run_end(run_id, rows_in=len(tickers), rows_out=rows_out, rows_quarantined=0,
-                             status="blocked" if blocked else "success",
-                             error="no rows for a window with trading days" if blocked else note)
+                             status="failed" if failed_run else ("blocked" if blocked else "success"),
+                             error=("ingestion API/batch failure" if failed_run
+                                    else ("no rows for a window with trading days" if blocked else note)))
         log.info("done: %d rows, %d files, %d/%d tickers failed, %.0fs", rows_out, len(paths), len(failed),
                  len(tickers), time.time() - t0)
+        if failed_run:
+            return 1
         return 2 if blocked else 0
     except Exception as e:
         meta_log.log_run_end(run_id, status="failed", error=repr(e))
