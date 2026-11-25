@@ -176,9 +176,18 @@ def main(argv=None):
             time.sleep(args.sleep)
 
         failed_pct = len(failed) / max(len(tickers), 1)
+        trading_count = trading_days(args.start, args.end)
+        expected_zero_rows = (
+            rows_out == 0
+            and trading_count == 0
+            and rate_limit_errors == 0
+            and bool(failed)
+            and all(reason == "no rows in window" for _, reason in failed)
+        )
         detail = {"failed": [t for t, _ in failed], "reasons": dict(failed), "files": len(paths),
                   "seconds": round(time.time() - t0, 1), "rate_limit_errors": rate_limit_errors,
-                  "window": [args.start, args.end]}
+                  "window": [args.start, args.end], "expected_zero_rows": expected_zero_rows,
+                  "trading_days": trading_count}
         meta_log.log_check(run_id, dataset_id, "failed_tickers_pct", "minor", "warn", failed_pct < 0.02,
                            rows_checked=len(tickers), rows_failed=len(failed), detail=detail)
         note = None
@@ -186,6 +195,9 @@ def main(argv=None):
             csv = write_failed_csv(failed, args.source, day, run_id)
             note = f"failed tickers {len(failed)}/{len(tickers)} ({failed_pct:.1%}): {', '.join(t for t, _ in failed)}"
             log.warning("%s -> %s", note, csv)
+        if expected_zero_rows:
+            note = "NYSE holiday; no trading data expected"
+            log.info("%s", note)
         blocked = rows_out == 0 and trading_days(args.start, args.end) > 0
         meta_log.log_check(run_id, dataset_id, "row_count_gt", "major", "block" if blocked else "warn",
                            not blocked, rows_checked=rows_out, rows_failed=0, detail={"min_rows": 1})
