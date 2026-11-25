@@ -74,32 +74,15 @@ def pipeline_failure_callback(context):
     Airflow calls failure callbacks for retryable task failures.  A task is
     considered final when its current try number is greater than max_tries.
     """
-    task_instance = context.get("task_instance")
-    if not _should_record_final_failure(context):
-        return
+    from dq.failure import record_final_pipeline_failure
 
-    from dq import meta_log
-
-    task = getattr(task_instance, "task", None)
-    dag = context.get("dag")
-    dag_id = getattr(dag, "dag_id", "pairlake_daily")
-    task_id = getattr(task_instance, "task_id", "unknown")
-    logical_date = _logical_date(context)
-    try_number = _try_number(context)
-    variant = _variant_from_context(context)
-    run_id = f"{dag_id}.{task_id}.{logical_date}.{try_number}"
-    status = _failure_status(context)
-    exception = context.get("exception")
-    error = None if exception is None else str(exception)[:10000]
-
-    meta_run_id = meta_log.log_run_start(
-        task_id,
-        variant_id=variant,
-        logical_date=logical_date,
-        dag_id=dag_id,
-        run_id=run_id,
+    record_final_pipeline_failure(
+        context,
+        logical_date=_logical_date(context),
+        try_number=_try_number(context),
+        variant=_variant_from_context(context),
+        status=_failure_status(context),
     )
-    meta_log.log_run_end(meta_run_id, status=status, error=error)
 
 
 DEFAULT_ARGS = {
