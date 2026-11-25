@@ -60,6 +60,14 @@ def _variant_from_context(context):
     return "yf_raw_survivors"
 
 
+HOLIDAY_GUARD = (
+    "python -c \"import datetime as dt, pandas_market_calendars as m; "
+    "d=dt.date.fromisoformat('{{ ds }}'); "
+    "raise SystemExit(0 if len(m.get_calendar('NYSE').valid_days(d,d)) == 0 else 1)\" "
+    "&& echo 'NYSE holiday: skipping data work'"
+)
+
+
 def pipeline_failure_callback(context):
     """Record a task's final result without recording intermediate retries.
 
@@ -160,12 +168,14 @@ with DAG(
         task_id="spark_clean_adjust",
         execution_timeout=timedelta(hours=3),
         bash_command=(
-            "spark-submit /opt/airflow/spark_jobs/clean_prices.py "
+            "("
+            + HOLIDAY_GUARD
+            + ") || (spark-submit /opt/airflow/spark_jobs/clean_prices.py "
             "--variant {{ params.variant }} --date {{ ds }} "
             "--run-id pairlake_daily.spark_clean_adjust.{{ ds }}.{{ ti.try_number }} "
             "&& spark-submit /opt/airflow/spark_jobs/adjust_prices.py "
             "--variant {{ params.variant }} --date {{ ds }} "
-            "--run-id pairlake_daily.spark_clean_adjust.{{ ds }}.{{ ti.try_number }}"
+            "--run-id pairlake_daily.spark_clean_adjust.{{ ds }}.{{ ti.try_number }})"
         ),
     )
 
@@ -182,7 +192,8 @@ with DAG(
     quality_checks_staging = BashOperator(
         task_id="quality_checks_staging",
         bash_command=(
-            "spark-submit /opt/airflow/spark_jobs/trading_calendar.py check "
+            HOLIDAY_GUARD
+            + " || spark-submit /opt/airflow/spark_jobs/trading_calendar.py check "
             "--variant {{ params.variant }} --start {{ macros.ds_add(ds, -30) }} --end {{ ds }} "
             "--run-id pairlake_daily.quality_checks_staging.{{ ds }}.{{ ti.try_number }}"
         ),
