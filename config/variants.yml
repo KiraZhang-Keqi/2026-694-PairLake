@@ -33,3 +33,8 @@ variants:            # <source>_<profile>_<universe>; universe_mode: survivors |
     cleaning_profile: clean
     universe_mode: survivors
     description: "Tiingo, all fixes, survivors only (source-disagreement scenario #73)"
+  tiingo_clean_pit:
+    source: tiingo
+    cleaning_profile: clean
+    universe_mode: pit
+    description: "Tiingo, all fixes, point-in-time incl. delisted, cut at delist date (delisted names yfinance lost, #53)"

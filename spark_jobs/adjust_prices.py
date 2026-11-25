@@ -18,6 +18,8 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
 4. adj_close        close / split_factor if split_adjust, else close.  ret_1d = adj_close / lag(adj_close) - 1.
 5. price_jump       |ret_1d| > 40 %: every such row -> processed/flags/big_moves/ (with split_on_day).
                     No split that day: major, quarantine if dq_exclusions else warn.
+                    Reviewed as `real_move` in config/price_jump_reviews.csv (#54): kept, warn, reason confirmed_move.
+                    After a quarantined jump the next real row has ret_1d null: the move must not reappear there.
                     Split that day (raw profile): warn, reason split_not_adjusted.
 6. gap_policy       ffill_<n>: missing trading days in runs of <= n get a filled row (previous close, volume 0,
                     is_filled, ret_1d 0). ret_1d is recomputed afterwards.
@@ -28,8 +30,10 @@ The write window is [start, end]; with ffill_<n> it starts n trading days earlie
 over (and <= n days long) when the next row arrives: a daily run for day t also rewrites the n trading days before t,
 now including the rows filled there. Output: s3a://lake/processed/prices/variant_id=<id>/dt=<trade_date>/ (dynamic partition overwrite).
 """
+import csv
 import datetime as dt
 import sys
+from pathlib import Path
 
 from pyspark.sql import Window, functions as F
 
@@ -43,6 +47,8 @@ PRICE_BASIS = {"yfinance": "split_adjusted_at_ingest", "tiingo": "unadjusted"}
 OUT_COLS = ["ticker", "source_ticker", "trade_date", "open", "high", "low", "close", "adj_close", "volume",
             "split_factor", "ret_1d", "is_filled", "variant_id", "run_id"]
 JUMP = 0.4
+REVIEWS_CSV = Path(__file__).resolve().parents[1] / "config" / "price_jump_reviews.csv"
+VERDICTS = ("real_move", "data_error", "missing_split", "unconfirmed")
 
 
 def by_ticker():
@@ -59,6 +65,18 @@ class SplitDayJump(PriceJump):
 
     def describe(self):
         return {**super().describe(), "split_on_day": True, "reason": "split_not_adjusted"}
+
+
+class ConfirmedMove(PriceJump):
+    """|ret_1d| > threshold that a second source confirms (config/price_jump_reviews.csv): kept."""
+
+    name = "price_jump"
+
+    def failed_spark(self, df):
+        return df.where((F.abs(F.col(self.ret_col)) > self.threshold) & F.col("real_move") & ~F.col("split_on_day"))
+
+    def describe(self):
+        return {**super().describe(), "split_on_day": False, "reason": "confirmed_move"}
 
 
 class UniverseFilter(Check):
@@ -83,6 +101,34 @@ def securities_lookup(spark):
     w = Window.partitionBy("key").orderBy("prio")
     return (keys.withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
             .select("key", F.col("ticker").alias("security_ticker"), "is_delisted", "delist_date"))
+
+
+def real_moves(spark, path=None):
+    """(ticker, trade_date) of the jumps reviewed as real market moves."""
+    path = Path(path or REVIEWS_CSV)
+    rows = []
+    if path.exists():
+        with open(path, newline="") as f:
+            for r in csv.DictReader(f):
+                if r["verdict"] not in VERDICTS:
+                    raise ValueError(f"{path.name}: bad verdict {r['verdict']!r} for {r['ticker']} {r['trade_date']}")
+                if r["verdict"] == "real_move":
+                    rows.append((r["ticker"], dt.date.fromisoformat(r["trade_date"])))
+    return spark.createDataFrame(rows, "ticker string, trade_date date").withColumn("real_move", F.lit(True))
+
+
+def blank_after_jump(df, quarantined):
+    """ret_1d null on the first real row after a quarantined jump: the return would span the removed row."""
+    w = by_ticker().rowsBetween(Window.unboundedPreceding, -1)
+    df = df.withColumn("_prev", F.last(F.when(~F.col("is_filled"), F.col("trade_date")), ignorenulls=True).over(w))
+    q = quarantined.select(F.col("ticker").alias("_qt"), F.col("trade_date").alias("_qd"))
+    hit = (df.where(~F.col("is_filled"))
+           .join(F.broadcast(q), (F.col("ticker") == F.col("_qt")) & (F.col("_qd") > F.col("_prev"))
+                 & (F.col("_qd") < F.col("trade_date")))
+           .select("ticker", "trade_date").distinct().withColumn("_span", F.lit(True)))
+    return (df.join(hit, ["ticker", "trade_date"], "left")
+            .withColumn("ret_1d", F.when(F.col("_span"), F.lit(None).cast("double")).otherwise(F.col("ret_1d")))
+            .drop("_prev", "_span"))
 
 
 def split_events(spark):
@@ -188,16 +234,21 @@ def main(argv=None):
         df = (df.withColumn("adj_close", adj)
               .withColumn("ret_1d", F.col("adj_close") / F.lag("adj_close").over(by_ticker()) - 1)
               .withColumn("variant_id", F.lit(vid)).withColumn("run_id", F.lit(run_id))
-              .withColumn("dt", F.col("trade_date").cast("string")).cache())
+              .withColumn("dt", F.col("trade_date").cast("string"))
+              .join(F.broadcast(real_moves(spark)), ["ticker", "trade_date"], "left").fillna({"real_move": False})
+              .withColumn("_exempt", F.col("split_on_day") | F.col("real_move")).cache())
         # lookback rows: used for lag / gaps, never written. Rows an earlier run quarantined are left out, so a daily
         # run sees the same history as a run over the full window.
-        bad = F.lit(False)
+        jump = F.lit(False)
         if variant["dq_exclusions"]:
-            bad = (F.abs("ret_1d") > JUMP) & ~F.col("split_on_day")
+            jump = F.coalesce((F.abs("ret_1d") > JUMP) & ~F.col("_exempt"), F.lit(False))
+        bad = jump
+        if variant["dq_exclusions"]:
             if variant["universe_mode"] == "pit":
                 bad = bad | (F.col("trade_date") > F.col("delist_date"))
         context = df.where(~in_window & ~F.coalesce(bad, F.lit(False)))
         win = df.where(in_window)
+        quarantined_jumps = df.where(jump).select("ticker", "trade_date")
 
         # 2b. universe on the window (before jumps: a security outside the variant raises no jump issues)
         checks = [UniqueKey(["ticker", "trade_date"], order_by="_native", severity="major", action="fix")]
@@ -223,7 +274,8 @@ def main(argv=None):
                .select(*OUT_COLS, "split_on_day", "dt"))
         n_big = big.count()
         write_partitions(big, f"{LAKE}/processed/flags/big_moves/variant_id={vid}/", window=clear)
-        win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="split_on_day", severity="major", action=soft),
+        win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="_exempt", severity="major", action=soft),
+                                         ConfirmedMove(JUMP, severity="minor", action="warn"),
                                          SplitDayJump(JUMP, severity="major", action="warn")],
                                    run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine,
                                    window=clear)
@@ -242,7 +294,8 @@ def main(argv=None):
         out = (allrows.withColumn("ret_1d", F.when(F.col("is_filled"), F.lit(0.0))
                                   .otherwise(F.col("adj_close") / F.lag("adj_close").over(by_ticker()) - 1))
                .withColumn("dt", F.col("trade_date").cast("string"))
-               .withColumn("variant_id", F.lit(vid)).withColumn("run_id", F.lit(run_id))
+               .withColumn("variant_id", F.lit(vid)).withColumn("run_id", F.lit(run_id)))
+        out = (blank_after_jump(out, quarantined_jumps)
                .where(in_window).select(*OUT_COLS, "dt").localCheckpoint())
 
         # 7. final checks on the output
