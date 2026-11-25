@@ -144,6 +144,11 @@ class PairLakeDailyDagTests(unittest.TestCase):
         self.assertIn("--date {{ ds }}", source)
         self.assertIn("--variant {{ params.variant }}", source)
 
+    def test_load_covers_the_previous_trading_day(self):
+        command = self.module.load_duckdb.kwargs["bash_command"]
+        self.assertIn("--start {{ macros.ds_add(ds, -7) }} --end {{ ds }}", command)
+        self.assertNotIn("--date", command)
+
     def test_retry_callback_waits_for_final_attempt(self):
         class Task:
             max_tries = 2

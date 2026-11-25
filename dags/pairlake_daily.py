@@ -205,12 +205,14 @@ with DAG(
         bash_command="python /opt/airflow/warehouse/init_db.py",
     )
 
+    # adjust_prices also rewrites the previous trading day for ffill_1 variants (filled gaps, docs/handoffs/raw_staging.md);
+    # 7 calendar days always contain it. The load is delete-then-insert, so reloading unchanged days is idempotent.
     load_duckdb = BashOperator(
         task_id="load_duckdb",
         execution_timeout=timedelta(hours=2),
         bash_command=(
             "python /opt/airflow/warehouse/load_prices.py "
-            "--variant {{ params.variant }} --date {{ ds }} "
+            "--variant {{ params.variant }} --start {{ macros.ds_add(ds, -7) }} --end {{ ds }} "
             "--run-id pairlake_daily.load_duckdb.{{ ds }}.{{ ti.try_number }}"
         ),
     )
