@@ -1,12 +1,13 @@
 """#40 synthetic tests. Run from repository root with ROS autoload disabled."""
 from datetime import date, timedelta
+from unittest.mock import MagicMock, call
 
 import numpy as np
 import pandas as pd
 import pytest
 from statsmodels.tsa.stattools import coint
 
-from spark_jobs.pair_cointegration import estimate_pair, run_cointegration
+from spark_jobs.pair_cointegration import estimate_pair, main, run_cointegration
 from spark_jobs.pair_candidates import screen_pairs
 
 
@@ -185,3 +186,54 @@ def test_cointegration_parquet_roundtrip(spark, tmp_path):
     # Verify formation-window metadata.
     assert str(s.formation_start) == "2022-01-03"
     assert str(s.formation_end) == formation_end
+
+
+@pytest.mark.parametrize(
+    ("variant", "formation_start", "formation_end"),
+    [
+        ("variant_a", "2020-01-02", "2021-12-31"),
+        ("variant_b", "2022-01-03", "2023-12-29"),
+    ],
+)
+def test_main_uses_window_scoped_curated_paths(
+    monkeypatch, variant, formation_start, formation_end
+):
+    import spark_jobs.common.curated as curated
+    import spark_jobs.common.spark as spark_module
+    import spark_jobs.pair_cointegration as cointegration
+
+    frame = MagicMock()
+    frame.filter.return_value.limit.return_value.count.return_value = 0
+    frame.cache.return_value = frame
+    frame.count.return_value = 1
+
+    spark = MagicMock()
+    spark.read.option.return_value.parquet.return_value = frame
+    read_window = MagicMock(return_value=frame)
+    write_window = MagicMock()
+
+    monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
+    monkeypatch.setattr(curated, "read_window", read_window)
+    monkeypatch.setattr(curated, "write_window", write_window)
+    monkeypatch.setattr(
+        cointegration, "run_cointegration", lambda *_args, **_kwargs: (frame, frame)
+    )
+
+    cointegration.main([
+        "--variant", variant,
+        "--formation-start", formation_start,
+        "--formation-end", formation_end,
+    ])
+
+    root = "s3a://lake/curated"
+    assert read_window.call_args_list == [
+        call(spark, root, "pair_funnel_screening", variant,
+             formation_start, formation_end),
+        call(spark, root, "pair_candidates", variant,
+             formation_start, formation_end),
+    ]
+    assert write_window.call_args_list == [
+        call(frame, root, "pair_stats", variant, formation_start, formation_end),
+        call(frame, root, "pair_funnel_cointegration", variant,
+             formation_start, formation_end),
+    ]

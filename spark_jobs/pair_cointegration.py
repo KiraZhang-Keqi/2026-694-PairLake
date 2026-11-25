@@ -186,10 +186,13 @@ def main(argv=None):
         price_root = args.prices_root.rstrip("/")
         prices = (spark.read.option("basePath", price_root)
                   .parquet(f"{price_root}/variant_id={args.variant}/"))
-        funnel = spark.read.parquet(
-            f"{root}/pair_funnel_screening/variant_id={args.variant}/")
-        candidates = spark.read.parquet(
-            f"{root}/pair_candidates/variant_id={args.variant}/")
+        from spark_jobs.common.curated import read_window, write_window
+        funnel = read_window(
+            spark, root, "pair_funnel_screening", args.variant,
+            args.formation_start, args.formation_end)
+        candidates = read_window(
+            spark, root, "pair_candidates", args.variant,
+            args.formation_start, args.formation_end)
         windows = candidates.filter(
             (candidates["formation_start"] != args.formation_start) |
             (candidates["formation_end"] != args.formation_end)).limit(1).count()
@@ -202,10 +205,10 @@ def main(argv=None):
         stats.cache()
         n_pairs = stats.count()
         n_total = updated.count()
-        (stats.write.mode("overwrite")
-         .parquet(f"{root}/pair_stats/variant_id={args.variant}/"))
-        (updated.write.mode("overwrite")
-         .parquet(f"{root}/pair_funnel_cointegration/variant_id={args.variant}/"))
+        write_window(stats, root, "pair_stats", args.variant,
+                     args.formation_start, args.formation_end)
+        write_window(updated, root, "pair_funnel_cointegration", args.variant,
+                     args.formation_start, args.formation_end)
         print(f"variant={args.variant} pairs={n_pairs} funnel_rows={n_total} "
               f"elapsed_s={time.perf_counter()-start:.2f}")
     finally:
