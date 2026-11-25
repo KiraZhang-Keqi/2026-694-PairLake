@@ -19,6 +19,7 @@ A **data variant** is one version of the cleaned price data: **source × cleanin
 | `yf_clean_survivors` | yfinance | clean | survivors | on | ffill_1 | **on** | **on** |
 | `yf_clean_pit` | yfinance | clean | **pit** | on | ffill_1 | on | on |
 | `tiingo_clean_survivors` | tiingo | clean | survivors | on | ffill_1 | on | on |
+| `tiingo_clean_pit` | tiingo | clean | **pit** | on | ffill_1 | on | on |
 
 What the flags do is defined in the staging contract: `split_adjust` (`adj_close = close / split_factor`),
 `gap_policy` (`none` / `ffill_<n>`), `ticker_mapping` (FB rows → META before 2022-06-09), `dq_exclusions` (soft checks

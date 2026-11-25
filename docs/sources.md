@@ -55,7 +55,7 @@ WFC, NEE, DUK, SO, XOM, FRCB), 2019-01 → 2026-09, `auto_adjust=False, actions=
 | Nasdaq.com `api.nasdaq.com/api/quote/<t>/historical` | no key, but ~4 years of history only, returned 0 rows for 2024-06, split-adjusted, undocumented API with unclear terms → not usable |
 | **Tiingo free tier** | key required (free sign-up). Delivers **unadjusted** `open/high/low/close/volume` plus `adjClose` and `splitFactor`/`divCash` per day, and keeps delisted tickers → chosen |
 
-**Tiingo price basis (from Tiingo's API docs, to be confirmed on the first run):** `close` = unadjusted
+**Tiingo price basis (API docs, confirmed on the first run, 2026-11-25):** `close` = unadjusted
 traded price, `adjClose` = split- and dividend-adjusted, `splitFactor` = ratio on the ex-date (1.0 otherwise).
 `ingestion/prices.py --source tiingo` maps `splitFactor = 1` to `stock_splits = 0` (raw.md: 0 if none).
 
@@ -72,9 +72,22 @@ window. Consequences:
 → Tiingo is the second source **for the dev universe and for delisted names** (source-disagreement scenario #73,
 SIVB/SBNY in the point-in-time variant). The full universe (#37) stays yfinance-only.
 
-> ⏳ **Measurement pending:** `TIINGO_API_KEY` was not yet in `infra/.env` when this was written. Run
-> `python - tiingo < experiments/source_survey/survey.py` and add the price-basis table, the SIVB/SBNY coverage and
-> the observed rate limit here.
+**Measured (2026-11-25, dev universe 2022–2024, `ingestion/prices.py --source tiingo`):**
+
+| | Value |
+|---|---|
+| Rows | 137,789, 190 of 191 tickers (EMA: no rows in the window; yfinance has it) |
+| Runtime | 18,045 s ≈ 5 h (5 batches of at most 40 tickers, 1 h sleep after each), 0 rate-limit errors |
+| Prices missing or ≤ 0 | 0 |
+| Splits reported | 16; close-to-close return on the split day is −17 % to −95 % raw, −5.6 % to +5.8 % after the ratio → `close` is unadjusted |
+| NVDA 2024-06-10 (10:1) | 1,208.88 → 121.79 |
+| Agreement with yfinance | 135,634 shared daily returns (split-adjusted) on 189 tickers: 39 differ by > 0.05 points, 27 by > 1 point, 15 of the 39 are FRCB after its delisting |
+
+Delisted names in Tiingo: SIVB 717 rows, SBNY 753, FRCB 753. Both SIVB and SBNY carry flat, (almost) zero-volume rows after the halt and then
+OTC prices (SIVB 106.04 → 0.40 on 2023-03-28), so staging must cut them at `delist_date`. SIVB's real last day is in: −60.41 % on
+2023-03-09.
+
+We paced the run at 40 tickers per hour, below the reported 50; the limit itself was not probed.
 
 ## Throughput (yfinance)
 
@@ -109,8 +122,8 @@ starts returning `YFRateLimitError` under sustained bursts (not hit here); `inge
   (0 mismatches). Known deviation from GICS: pipelines (SIC 4922–4924) and refuse (4953) fall into Utilities.
 * SEC does not list FDIC filers (First Republic, Signature Bank) or companies that stopped filing → manual seed.
 
-> ⏳ **Run pending:** `SEC_USER_AGENT` was not yet in `infra/.env`; the SEC numbers above are from the
-> prototype (#66) and #19. #27's sector-coverage evidence is posted on its PR once the run is done.
+**Run 2026-11-25:** `www.sec.gov` answered our client with 403, so `ingestion/securities.py` reads files downloaded by hand in a browser
+(`submissions.zip` and `company_tickers_exchange.json`, #117). Result: 10,400 SEC rows + 3 manual rows; 191 of 191 dev tickers have a sector.
 
 ## Delisted coverage
 
