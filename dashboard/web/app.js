@@ -253,9 +253,9 @@ async function pageHome() {
 
   $app().innerHTML = `
     ${header({ crumb: "Summary", title: "Research data integrity", lead: "Effect of data controls on the pairs research book." })}
-    ${panel("Key takeaways", `<div class="answer"><ul class="bl">${take.map((b) => `<li>${b}</li>`).join("")}</ul></div>`,
-      hasHero ? `<a href="#/stories/hero">Full impact analysis</a>` : "")}
-    <div style="margin-top:22px">${kpis([
+    <div data-tour="takeaways">${panel("Key takeaways", `<div class="answer"><ul class="bl">${take.map((b) => `<li>${b}</li>`).join("")}</ul></div>`,
+      hasHero ? `<a href="#/stories/hero">Full impact analysis</a>` : "")}</div>
+    <div style="margin-top:22px" data-tour="kpis">${kpis([
       stat("Avg. Sharpe, uncontrolled", A ? fmt(A.sharpe) : "–", "naive vendor feed"),
       stat("Avg. Sharpe, controlled", B ? fmt(B.sharpe) : "–", dS != null ? `<span class="${tone(dS)}">Δ ${signed(dS)}</span>` : ""),
       stat("Decisions at risk", `${o.flipped}<span class="muted" style="font-size:16px;font-weight:500"> / ${o.pairs}</span>`, `${share(atRisk)} of pairs`,
@@ -266,7 +266,7 @@ async function pageHome() {
     ])}</div>
 
     <div class="grid g-main" style="margin-top:28px">
-      <div class="section" style="margin-top:0">${section(1, "Data risk register", "", `${risks.length} risk types`)}
+      <div class="section" style="margin-top:0" data-tour="risks">${section(1, "Data risk register", "", `${risks.length} risk types`)}
         ${table([
           { label: "Risk", html: (r) => `<b>${esc(SCENARIO[r.scenario_id] || r.title)}</b>` },
           { label: "Control", html: (r) => esc(CONTROL[r.scenario_id] || "–") },
@@ -278,7 +278,7 @@ async function pageHome() {
         <p class="table-note">Note: Exposed = formation or test window overlaps a logged issue on either leg. Changed = different gate reached, or backtest sign flips, with the control applied. Hit rate = changed / exposed. Select a row for the impact analysis.</p>
       </div>
       <div class="stack">
-        ${p ? `<div class="section" style="margin-top:0">${section(2, "Pipeline status", "", `<a href="#/pipeline">Data quality</a>`)}
+        ${p ? `<div class="section" style="margin-top:0" data-tour="pipeline-status">${section(2, "Pipeline status", "", `<a href="#/pipeline">Data quality</a>`)}
           ${table([
             { label: "Step", html: (s) => { const [n, name] = STEPS[s.id] || ["", s.id]; return `<span class="muted">${n}</span>&nbsp; ${esc(name)}`; } },
             { label: "Runs", html: (s) => int(s.runs), num: true },
@@ -325,7 +325,7 @@ async function pageStories(id) {
       title: esc(d.custom ? "Custom comparison" : s.title),
       lead: d.custom ? "Two data versions of your choice, same research code." : esc(s.story),
     })}
-    <div class="tabs">${scs.map((x) => `<button class="tab ${x.scenario_id === id ? "on" : ""}" data-go="#/stories/${x.scenario_id}">${esc(SCENARIO[x.scenario_id] || x.scenario_id)}</button>`).join("")}</div>
+    <div class="tabs" data-tour="scenarios">${scs.map((x) => `<button class="tab ${x.scenario_id === id ? "on" : ""}" data-go="#/stories/${x.scenario_id}">${esc(SCENARIO[x.scenario_id] || x.scenario_id)}</button>`).join("")}</div>
 
     <div class="grid g-main">
       ${panel("Summary", `<div class="answer">${parts.join(" ")}</div>
@@ -333,12 +333,12 @@ async function pageStories(id) {
           <div class="side a"><div class="who">Before · issue left in</div><div class="name">${esc(vname(a))}</div><div class="desc">${esc(desc[a] || "")}</div></div>
           <div class="side b"><div class="who">After · control applied</div><div class="name">${esc(vname(b))}</div><div class="desc">${esc(desc[b] || "")}</div></div>
         </div>`, d.custom ? "" : `Control: ${esc(CONTROL[id] || "–")}`)}
-      ${panel("Headline metrics", compareTable([
+      <div data-tour="metrics">${panel("Headline metrics", compareTable([
         ["Pairs traded", A.traded, B.traded, int],
         ["Avg Sharpe, traded", A.sharpe, B.sharpe, fmt, "Return per unit of risk; above 0 = profit"],
         ["Median return, traded", A.ret, B.ret, pct],
         ["Worst single day", A.worst, B.worst, pct, "Largest one-day loss of any pair"],
-      ]))}
+      ]))}</div>
     </div>
 
     <div class="section">${section(1, "Issues detected", "Data-quality checks that fired, and how the pipeline handled each one in the two versions.", `${d.issues.length} issues`)}
@@ -353,11 +353,11 @@ async function pageStories(id) {
       ], d.issues, { empty: "No data issue was logged for this comparison." })}
     </div>
 
-    <div class="section">${section(2, "Screening funnel", `All ${A.pairs === B.pairs ? A.pairs : `${A.pairs} / ${B.pairs}`} same-sector pairs through the correlation, cointegration and trading gates. A gap between the bars is screening driven by data, not by the market.`)}
+    <div class="section" data-tour="funnel">${section(2, "Screening funnel", `All ${A.pairs === B.pairs ? A.pairs : `${A.pairs} / ${B.pairs}`} same-sector pairs through the correlation, cointegration and trading gates. A gap between the bars is screening driven by data, not by the market.`)}
       <div class="card chart-card"><div class="chart" id="funnel"></div></div>
     </div>
 
-    <div class="section">${section(3, "Decision changes", "Pairs that stop at a different gate or change backtest sign, with the data issue behind each change. Select a row to open the pair.")}
+    <div class="section" data-tour="decisions">${section(3, "Decision changes", "Pairs that stop at a different gate or change backtest sign, with the data issue behind each change. Select a row to open the pair.")}
       <div class="subtabs"><button class="subtab on" data-sub="flips">Decision changed (${d.flips.length})</button><button class="subtab" data-sub="moved">Same decision, different P&amp;L (${d.moved.length})</button></div>
       <div id="sub-flips">${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
@@ -383,7 +383,7 @@ async function pageStories(id) {
         : `<div class="empty">None of the changed pairs was traded in either version, so there is no signal to compare.</div>`}
     </div>
 
-    <div class="section">
+    <div class="section" data-tour="custom">
       <details ${d.custom ? "open" : ""}><summary>Compare any two data versions</summary>
         <div class="controls" style="padding-bottom:12px">
           <label class="field">Before<select id="cx-a">${state.meta.variants.map((v) => `<option value="${v.variant_id}" ${v.variant_id === a ? "selected" : ""}>${esc(vname(v.variant_id))}</option>`).join("")}</select></label>
@@ -431,7 +431,7 @@ async function pagePipeline() {
       title: "Data quality operations",
       lead: "Every pipeline run and every failed data-quality check: where it was caught, how it was handled, and which research results it touched.",
     })}
-    <div class="toolbar">
+    <div class="toolbar" data-tour="filters">
       <label class="field">Data version<select id="f-var"><option value="">All versions</option>${d.filters.variants.map((v) => `<option value="${v}" ${v === f.variant ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
       <label class="field">Run day<select id="f-day"><option value="">All days</option>${d.filters.days.map((x) => `<option ${x === f.run_day ? "selected" : ""}>${x}</option>`).join("")}</select></label>
       <label class="toggle"><input type="checkbox" id="f-latest" ${f.latest ? "checked" : ""}> Latest run per task only ${infoTip("Hides retries and older daily runs, so each problem shows up once")}</label>
@@ -446,7 +446,7 @@ async function pagePipeline() {
     ])}
     ${k.latest_problem ? `<p class="table-note">Latest problem run: ${runTag(k.latest_problem.status)} <code>${esc(k.latest_problem.task_id)}</code> ${esc(k.latest_problem.error || "no message")}</p>` : ""}
 
-    <div class="section">${section(1, "Pipeline map", "Daily pipeline, steps 1–8: run count and the data issues each step caught.")}
+    <div class="section" data-tour="pipeline-map">${section(1, "Pipeline map", "Daily pipeline, steps 1–8: run count and the data issues each step caught.")}
       <div class="steps">${d.steps.map((s) => {
         const [color, , word] = stepState(s); const [n, name] = STEPS[s.id] || ["", s.id];
         const bs = [s.bad ? tag("t-block", `${s.bad} failed/blocked`) : "",
@@ -456,7 +456,7 @@ async function pagePipeline() {
       <div class="legend"><span><i style="background:var(--critical)"></i>attention</span><span><i style="background:var(--serious)"></i>major issues</span><span><i style="background:var(--warning)"></i>minor issues</span><span><i style="background:var(--good)"></i>healthy</span></div>
     </div>
 
-    <div class="section">${section(2, "Issue log", "One row per failed check on one ticker and date range, most severe first. Select a row for detail and affected pairs.", `${listIssues.length} shown of ${d.issues.length}`)}
+    <div class="section" data-tour="issue-log">${section(2, "Issue log", "One row per failed check on one ticker and date range, most severe first. Select a row for detail and affected pairs.", `${listIssues.length} shown of ${d.issues.length}`)}
       <div class="controls" style="align-items:center">
         <div class="chips">${[["", `All ${d.issues.length}`], ...SEVS.map((s) => [s, `${s[0].toUpperCase() + s.slice(1)} ${d.issues.filter((r) => r.severity === s).length}`])]
           .map(([s, l]) => `<button class="tab ${f.sev === s || (!f.sev && !s) ? "on" : ""}" data-sev="${s}">${l}</button>`).join("")}</div>
@@ -476,7 +476,7 @@ async function pagePipeline() {
       <div id="issue-detail"></div>
     </div>
 
-    <div class="section">${section(3, "Trends & run history", "")}
+    <div class="section" data-tour="trends">${section(3, "Trends & run history", "")}
       <div class="subtabs"><button class="subtab on" data-sub="pass">Check pass rate by layer</button><button class="subtab" data-sub="runs">Run history</button></div>
       <div id="sub-pass"><div class="card chart-card"><div class="chart" id="pass"></div><p class="chart-note">Share of data-quality checks passed, per layer and day.</p></div></div>
       <div id="sub-runs" hidden>${table([
@@ -575,14 +575,14 @@ async function pagePair(id) {
       title: "Pair explorer",
       lead: "One pair across every data version: where it was accepted or rejected, why, and which data issues touched it.",
     })}
-    <div class="toolbar">
+    <div class="toolbar" data-tour="pair-search">
       <label class="field">Pair<input type="search" id="pair-in" list="pair-list" value="${esc(d.pair)}" placeholder="e.g. AMD:AVGO" autocomplete="off"></label>
       <datalist id="pair-list">${list.pairs.map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
       <div class="field" style="flex:1">Data-dependent pairs<div class="chips">${list.suggest.slice(0, 10).map((p) => `<button class="chip" data-go="#/pair/${encodeURIComponent(p)}">${esc(p)}</button>`).join("")}</div></div>
     </div>
-    ${panel("Summary", `<div class="answer">${parts.join(" ")}</div>`, `${esc(d.sector)}`)}
+    <div data-tour="pair-summary">${panel("Summary", `<div class="answer">${parts.join(" ")}</div>`, `${esc(d.sector)}`)}</div>
 
-    <div class="section">${section(1, "Decision by data version", "Gates: same sector → correlated (≥ 0.50) → cointegrated (p < 0.05) → traded. Rows that differ mean the conclusion depends on data handling.")}
+    <div class="section" data-tour="pair-verdicts">${section(1, "Decision by data version", "Gates: same sector → correlated (≥ 0.50) → cointegrated (p < 0.05) → traded. Rows that differ mean the conclusion depends on data handling.")}
       ${table([
         { label: "Data version", html: (r) => `<b>${esc(vname(r.variant))}</b>` },
         { label: "Gates", html: (r) => `<span class="gates">${[1, 2, 3, 4].map((g) => `<span class="${g <= r.rank ? "on" : "off"}">■</span>`).join("")}</span>` },
@@ -597,7 +597,7 @@ async function pagePair(id) {
       ], d.verdicts)}
     </div>
 
-    <div class="section">${section(2, `Data issues on ${esc(ta)} and ${esc(tb)}`, "", `${d.issues.length} issues`)}
+    <div class="section" data-tour="pair-issues">${section(2, `Data issues on ${esc(ta)} and ${esc(tb)}`, "", `${d.issues.length} issues`)}
       ${table([
         { label: "Date", nowrap: true, html: (r) => `<span class="mono">${esc(r.date)}</span>` },
         { label: "Ticker", html: (r) => `<span class="tk">${esc(r.ticker)}</span>` },
@@ -608,7 +608,7 @@ async function pagePair(id) {
       ], d.issues, { empty: "No data issue touched these tickers." })}
     </div>
 
-    <div class="section">${section(3, "Signal comparison", "Spread z-score in two versions; pre-selected are the two whose results differ most.")}
+    <div class="section" data-tour="pair-signal">${section(3, "Signal comparison", "Spread z-score in two versions; pre-selected are the two whose results differ most.")}
       ${d.signal_variants.length ? `<div class="controls">
           <label class="field"><span class="vchip">Series A</span><select id="z-a">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_a ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
           <label class="field"><span class="vchip b">Series B</span><select id="z-b">${d.signal_variants.map((v) => `<option value="${v}" ${v === d.default_b ? "selected" : ""}>${esc(vname(v))}</option>`).join("")}</select></label>
@@ -631,12 +631,159 @@ async function pagePair(id) {
   }
 }
 
+// ------------------------------------------------------------------ guided tour (first visit per page; "Guide" replays)
+// Each step points at an element; steps whose element is not on the page are skipped.
+const TOURS = {
+  home: [
+    { el: "#nav", title: "Four pages", text: "<b>Overview</b> is the summary. <b>Impact analysis</b> compares two versions of the data. <b>Data quality</b> lists every pipeline run and failed check. <b>Pair explorer</b> follows one pair across every version." },
+    { el: "[data-tour=takeaways]", title: "Key takeaways", text: "The bottom line: how much the research results change once the data problems are handled." },
+    { el: "[data-tour=kpis]", title: "Headline numbers", text: "<b>Uncontrolled</b> is the raw vendor feed with no fixes; <b>controlled</b> has every data control applied. <b>Decisions at risk</b> counts pairs whose trade decision depends on data handling. Hover a <b>*</b> for its definition." },
+    { el: "[data-tour=risks]", title: "Data risk register", text: "One row per kind of data problem: stock splits, missing days, ticker changes, delisted stocks, disagreeing sources. <b>Click a row</b> to see exactly which pairs it changed." },
+    { el: "[data-tour=pipeline-status]", title: "Pipeline status", text: "The eight pipeline steps and whether each one is healthy. The Data quality page has the full log." },
+    { el: "#statusbar", title: "Which data you are looking at",
+      text: () => (state.meta?.source === "demo"
+        ? "Environment says <b>Demo</b>: pair results are synthetic until the pairs jobs are finished. The pipeline and data-quality code are real. <b>As of</b> shows when the numbers were last refreshed."
+        : "Environment says <b>Warehouse</b>: real data from the pipeline. <b>As of</b> shows when the numbers were last refreshed.") },
+    { el: "#glossary-btn", title: "Glossary", text: "Not sure what a gate, a data version or a z-score is? Open the glossary any time." },
+    { el: "#tour-btn", title: "Replay the tour", text: "Every page has its own short tour. Click <b>Guide</b> to replay the one for the page you are on." },
+  ],
+  stories: [
+    { el: "[data-tour=scenarios]", title: "Pick a data problem", text: "Each tab is one kind of data problem. <b>All controls combined</b> turns every fix on at once." },
+    { el: ".versus", title: "Before vs. after", text: "Same research code, two versions of the data. <b>Before</b> keeps the problem in; <b>after</b> applies the control. Everything below compares these two." },
+    { el: "[data-tour=metrics]", title: "What changed", text: "Pairs traded, Sharpe, returns and the worst single day, before and after." },
+    { el: "[data-tour=funnel]", title: "Screening funnel", text: "How many pairs pass each gate in each version. A gap between the two bars is caused by the data, not by the market." },
+    { el: "[data-tour=decisions]", title: "Which pairs flipped, and why", text: "Every pair whose decision changed, with the data issue behind it. <b>Click a row</b> to open that pair." },
+    { el: "[data-tour=custom]", title: "Compare any two versions", text: "Open this to compare any two data versions you choose." },
+  ],
+  pipeline: [
+    { el: "[data-tour=filters]", title: "Filters", text: "Narrow everything to one data version or one run day. <b>Latest run per task only</b> hides retries, so each problem shows up once." },
+    { el: "[data-tour=pipeline-map]", title: "Pipeline map", text: "Steps 1&ndash;8 of the daily pipeline. The colored bar shows each step's health; the tags count the issues it caught." },
+    { el: "[data-tour=issue-log]", title: "Issue log", text: "One row per failed check, most severe first. <b>Handling</b> says what the pipeline did: Blocked, Quarantined, Fixed or Warned only. <b>Click a row</b> to see which pairs it touched." },
+    { el: "[data-tour=trends]", title: "Trends and run history", text: "The share of checks passed per layer over time, and every task run with its row counts." },
+  ],
+  pair: [
+    { el: "[data-tour=pair-search]", title: "Choose a pair", text: "Type a pair such as <b>AMD:AVGO</b>, or click one of the suggested pairs whose result depends on the data." },
+    { el: "[data-tour=pair-summary]", title: "The short answer", text: "In how many data versions the pair is traded, and why it stops in the others." },
+    { el: "[data-tour=pair-verdicts]", title: "Decision by data version", text: "One row per data version: how far the pair got through the four gates, and why it stopped. Rows that differ mean the conclusion depends on data handling." },
+    { el: "[data-tour=pair-issues]", title: "Data issues on its two stocks", text: "Every data-quality issue on either stock, and how the pipeline handled it." },
+    { el: "[data-tour=pair-signal]", title: "Signal comparison", text: "The pair's z-score in two versions. Red dashed lines mark data issues; the two lines usually part ways at one of them." },
+  ],
+};
+
+const tour = { key: null, steps: [], i: 0, dom: null, raf: 0 };
+
+function tourDom() {
+  if (tour.dom) return tour.dom;
+  const wrap = document.createElement("div");
+  wrap.className = "tour";
+  wrap.hidden = true;
+  wrap.innerHTML = `<div class="tour-block"></div><div class="tour-hole"></div>
+    <div class="tour-pop" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      <div class="tour-arrow"></div>
+      <div class="tour-count" id="tour-count"></div>
+      <h3 id="tour-title"></h3><p id="tour-text"></p>
+      <div class="tour-btns"><button class="tour-skip" id="tour-skip">Skip tour</button>
+        <span style="flex:1"></span><button class="btn" id="tour-back">Back</button><button class="btn primary" id="tour-next">Next</button></div>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector("#tour-skip").addEventListener("click", () => endTour());
+  wrap.querySelector("#tour-back").addEventListener("click", () => showStep(tour.i - 1));
+  wrap.querySelector("#tour-next").addEventListener("click", () => (tour.i + 1 < tour.steps.length ? showStep(tour.i + 1) : endTour()));
+  tour.dom = wrap;
+  return wrap;
+}
+
+function startTour(key, force = false) {
+  if (!force && localGet(`tour.${key}`)) return;
+  const steps = (TOURS[key] || []).filter((s) => document.querySelector(s.el));
+  if (!steps.length) return;
+  Object.assign(tour, { key, steps });
+  tourDom().hidden = false;
+  document.body.classList.add("touring");
+  showStep(0);
+}
+
+function endTour(markSeen = true) {
+  if (!tour.key) return;
+  if (markSeen) localSet(`tour.${tour.key}`, "1");
+  tour.key = null;
+  tour.dom.hidden = true;
+  document.body.classList.remove("touring");
+}
+
+function showStep(i) {
+  if (i < 0 || i >= tour.steps.length) return;
+  tour.i = i;
+  const s = tour.steps[i], d = tour.dom;
+  d.querySelector("#tour-count").textContent = `${i + 1} / ${tour.steps.length}`;
+  d.querySelector("#tour-title").textContent = s.title;
+  d.querySelector("#tour-text").innerHTML = typeof s.text === "function" ? s.text() : s.text;
+  d.querySelector("#tour-back").hidden = i === 0;
+  d.querySelector("#tour-next").textContent = i === tour.steps.length - 1 ? "Done" : "Next";
+  // bring the target into view below the sticky masthead
+  const el = document.querySelector(s.el);
+  if (el && !el.closest(".masthead")) {
+    const mh = document.querySelector(".masthead").offsetHeight, r = el.getBoundingClientRect();
+    if (r.top < mh + 12 || r.bottom > innerHeight - 12) {
+      const fits = r.height + mh + 220 < innerHeight;
+      window.scrollTo({ top: window.scrollY + r.top - (fits ? mh + 24 : mh + 16), behavior: "instant" });
+    }
+  }
+  placeTour();
+  d.querySelector("#tour-next").focus({ preventScroll: true });
+}
+
+// position the highlight on the target and the popover next to it, arrow pointing at it
+function placeTour() {
+  if (!tour.key) return;
+  const el = document.querySelector(tour.steps[tour.i].el);
+  const d = tour.dom, hole = d.querySelector(".tour-hole"), pop = d.querySelector(".tour-pop"), arrow = d.querySelector(".tour-arrow");
+  if (!el) { endTour(false); return; }
+  const pad = 6, gap = 14, m = 12;
+  const r = el.getBoundingClientRect();
+  const t = { top: r.top - pad, left: r.left - pad, width: r.width + 2 * pad, height: r.height + 2 * pad };
+  Object.assign(hole.style, { top: `${t.top}px`, left: `${t.left}px`, width: `${t.width}px`, height: `${t.height}px` });
+  // dark layer over the whole page with the target cut out (even-odd fill leaves the inner rectangle clear)
+  const L = t.left, T = t.top, R = t.left + t.width, B = t.top + t.height;
+  d.querySelector(".tour-block").style.clipPath =
+    `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${L}px ${T}px, ${R}px ${T}px, ${R}px ${B}px, ${L}px ${B}px, ${L}px ${T}px)`;
+
+  const pw = pop.offsetWidth, ph = pop.offsetHeight, vw = innerWidth, vh = innerHeight;
+  const clampX = (x) => Math.max(m, Math.min(x, vw - pw - m));
+  const clampY = (y) => Math.max(m, Math.min(y, vh - ph - m));
+  let side, x, y;
+  if (t.top + t.height + gap + ph <= vh - m) { side = "bottom"; y = t.top + t.height + gap; x = clampX(r.left + r.width / 2 - pw / 2); }
+  else if (t.top - gap - ph >= m) { side = "top"; y = t.top - gap - ph; x = clampX(r.left + r.width / 2 - pw / 2); }
+  else if (t.left + t.width + gap + pw <= vw - m) { side = "right"; x = t.left + t.width + gap; y = clampY(r.top + Math.min(r.height, vh) / 2 - ph / 2); }
+  else if (t.left - gap - pw >= m) { side = "left"; x = t.left - gap - pw; y = clampY(r.top + Math.min(r.height, vh) / 2 - ph / 2); }
+  else { side = "none"; x = clampX(vw / 2 - pw / 2); y = vh - ph - m; } // target fills the screen: float at the bottom
+  Object.assign(pop.style, { left: `${x}px`, top: `${y}px` });
+  pop.dataset.side = side;
+
+  // the arrow points at the middle of the visible part of the target
+  const visTop = Math.max(r.top, 0), visBot = Math.min(r.bottom, vh);
+  if (side === "top" || side === "bottom") arrow.style.cssText = `left:${Math.max(16, Math.min(r.left + r.width / 2 - x, pw - 16))}px`;
+  else if (side === "left" || side === "right") arrow.style.cssText = `top:${Math.max(16, Math.min((visTop + visBot) / 2 - y, ph - 16))}px`;
+}
+
+const replaceTour = () => { cancelAnimationFrame(tour.raf); tour.raf = requestAnimationFrame(placeTour); };
+window.addEventListener("resize", replaceTour);
+window.addEventListener("scroll", replaceTour, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (!tour.key) return;
+  if (e.key === "Escape") endTour();
+  else if (e.key === "ArrowRight") showStep(tour.i + 1);
+  else if (e.key === "ArrowLeft") showStep(tour.i - 1);
+});
+
 // ------------------------------------------------------------------ router + chrome
 async function route() {
   const [, page = "", ...rest] = location.hash.replace(/^#/, "").split("/");
   const arg = rest.length ? decodeURIComponent(rest.join("/")) : null;
   const key = { "": "home", stories: "stories", pipeline: "pipeline", pair: "pair" }[page] || "home";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === key));
+  endTour(false);
+  state.page = null;
   try {
     if (!state.meta) await loadMeta();
     if (!state.meta.source) {
@@ -650,6 +797,10 @@ async function route() {
     else await pagePair(arg);
     if (state.lastKey === `${key}/${arg}`) window.scrollTo(0, scrollTop); else window.scrollTo(0, 0);
     state.lastKey = `${key}/${arg}`;
+    if (document.querySelector("[data-tour]")) {   // the page rendered (not a redirect)
+      state.page = key;
+      setTimeout(() => { if (state.page === key && !tour.key) startTour(key); }, 400);
+    }
   } catch (e) {
     $app().innerHTML = `<div class="error"><b>Something went wrong.</b> ${esc(e.message)}</div>`;
   }
@@ -681,6 +832,7 @@ document.addEventListener("click", (e) => {
   if (t) { e.preventDefault(); location.hash = t.dataset.go; }
 });
 document.getElementById("glossary-btn").addEventListener("click", () => document.getElementById("glossary").showModal());
+document.getElementById("tour-btn").addEventListener("click", () => { if (state.page) startTour(state.page, true); });
 document.getElementById("theme-btn").addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme
     ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
