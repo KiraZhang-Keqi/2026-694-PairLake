@@ -116,9 +116,18 @@ def _git_sha():
 
 
 def _date(value):
-    if value is None or isinstance(value, dt.date):
+    if value is None or str(value) in ("NaT", "nan", "None", "<NA>"):
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
         return value
     return dt.date.fromisoformat(str(value)[:10])
+
+
+def _plain(value):
+    """numpy / pandas scalars -> Python scalars (psycopg2 cannot adapt numpy.int64)."""
+    return value.item() if hasattr(value, "item") and not isinstance(value, (list, dict, str)) else value
 
 
 def make_run_id(task_id, logical_date=None, dag_id="manual", try_number=None):
@@ -189,7 +198,7 @@ def _check_row(r):
     return tuple(
         Json(detail, dumps=lambda o: json.dumps(o, default=str)) if c == "detail" and detail is not None
         else _date(r.get(c)) if c in ("date_from", "date_to")
-        else r.get(c)
+        else _plain(r.get(c))
         for c in _CHECK_COLS
     )
 

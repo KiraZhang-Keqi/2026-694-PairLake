@@ -58,6 +58,41 @@ must use **injected** gaps (`dq/inject.py`), and we keep SBNY / FRCB as the real
 exist today and leaves out companies that died (SIVB). That is exactly the survivors-only vs.
 point-in-time difference the survivorship scenario (#53) shows.
 
+## Milestone and full universe: how to build and load (#27, #37, #63)
+
+| | Milestone | Full |
+|---|---|---|
+| File | `config/universe_milestone.csv` (1,200 tickers) | `config/universe_full.csv` (≈ 5,000–6,000 tickers) |
+| Content | dev universe + largest companies on the SEC list | dev universe + all NYSE + Nasdaq common stocks + former S&P 500 members |
+| Window | 2020-01-01 → 2024-12-31 (contains the dev window) | 2016-10-01 → 2026-09-30 |
+| Expected rows | > 1 M (estimate until measured) | ≈ 11 M (estimate until measured) |
+
+Run inside the Airflow image (prefix: `docker compose -f infra/docker-compose.yml exec -T airflow-scheduler`):
+
+```bash
+python -m ingestion.universe                                    # needs SEC_USER_AGENT; ~15-20 min, resumable
+python -m ingestion.backfill --tickers-file config/universe_milestone.csv \
+       --start 2020-01-01 --end 2024-12-31 --dt <today>         # same command + same --dt resumes
+python -m ingestion.corporate_actions --tickers-file config/universe_milestone.csv   # staging needs the splits
+python -m ingestion.securities --tickers-file config/universe_milestone.csv          # SIC for the same tickers
+# then per variant and year: clean_prices.py, adjust_prices.py (--start/--end), warehouse load
+```
+
+The backfill prints a Markdown section (rows per year, size, runtime, failed tickers); paste it below.
+
+**Notes**
+* A ticker that starts or stops inside the window is not a failure. Failed = no rows at all, a missing year between
+  two years with rows, or a download error that survived the retry.
+* No fallback to a second source: Stooq is blocked and the Tiingo free tier cannot carry 1,000+ tickers
+  ([sources.md](sources.md)). A rate limit stops the backfill; resume it later.
+* Former S&P 500 members carry `index_exit`, which is not a delist date. `suspect_reused` in the report lists those
+  whose first row is after the exit: probably another company owns the symbol now. Check them before using `pit`.
+* `dq.raw_checks --stage quality` loads a whole `dt` into pandas; not sized for 11 M rows in a 4 GB container.
+* The dev universe rule `[WUR]$` dropped common stocks whose symbol ends in W, U or R (NOW, MU, PLTR, UBER, SNOW).
+  `ingestion/universe.py` only drops 5-letter Nasdaq symbols; `universe_dev.csv` itself is unchanged.
+
+**Measured:** pending (not run yet).
+
 ## Full universe
 
 **Estimate method** (prototype #66, section 7): 50 random tickers from the 5,842 NYSE + Nasdaq

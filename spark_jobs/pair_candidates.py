@@ -232,11 +232,13 @@ def main(argv=None):
     total = funnel.count()
     kept = candidates.count()
     root = args.curated_root.rstrip("/")
+    from spark_jobs.common.curated import write_window
+
     # Temp funnel is intermediate; #40 augments its states before publication.
-    (funnel.write.mode("overwrite").parquet(
-        f"{root}/pair_funnel_screening/variant_id={args.variant}/"))
-    (candidates.write.mode("overwrite").parquet(
-        f"{root}/pair_candidates/variant_id={args.variant}/"))
+    write_window(funnel, root, "pair_funnel_screening", args.variant,
+                 args.formation_start, args.formation_end)
+    write_window(candidates, root, "pair_candidates", args.variant,
+                 args.formation_start, args.formation_end)
     print(f"variant={args.variant} run_id={run_id} same_sector={total} "
           f"correlated={kept} rejected={total-kept} elapsed_s={time.perf_counter()-start:.2f}")
     spark.stop()

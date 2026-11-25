@@ -43,9 +43,10 @@ def read_tickers(path=DEV_UNIVERSE, tickers=None):
     """Tickers from a CSV with a `ticker` column (or one ticker per line), or an explicit comma list."""
     if tickers:
         return [t.strip().upper() for t in tickers.split(",") if t.strip()]
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)  # "NA" (Nano Labs) is a ticker, not a missing value
     col = "ticker" if "ticker" in df.columns else df.columns[0]
-    return df[col].dropna().astype(str).str.strip().str.upper().drop_duplicates().tolist()
+    tickers = df[col].str.strip().str.upper()
+    return tickers[tickers != ""].drop_duplicates().tolist()
 
 
 def batches(items, size):

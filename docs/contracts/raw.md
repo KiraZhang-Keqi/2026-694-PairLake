@@ -29,7 +29,7 @@
 
 | Dataset | Path | One file per | Producer |
 |---|---|---|---|
-| Prices | `raw/prices/source=<source>/dt=YYYY-MM-DD/part-<start>_<end>-<batch>.parquet` | download batch (~50 tickers) | #26 |
+| Prices | `raw/prices/source=<source>/dt=YYYY-MM-DD/part-[<universe>[-retry<n>]-]<start>_<end>-<batch>.parquet` (the universe tag is set by the backfill only) | download batch (~50 tickers) | #26 |
 | Securities | `raw/securities/source=<source>/dt=YYYY-MM-DD/part-0.parquet` | snapshot | #27 |
 | Corporate actions | `raw/corporate_actions/source=<source>/dt=YYYY-MM-DD/part-<batch>.parquet` | download batch | #28 |
 | Ticker changes | `raw/ticker_changes/source=manual/dt=YYYY-MM-DD/part-0.parquet` | snapshot | #27 |

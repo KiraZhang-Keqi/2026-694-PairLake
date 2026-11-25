@@ -1,0 +1,4 @@
+ticker,cik,name,exchange,sic,sic_description,is_delisted,delist_date,successor_ticker,note
+FRC,,First Republic Bank,delisted,6022,State commercial banks,true,2023-04-28,FRCB,"FDIC filer (no SEC CIK). NYSE suspended FRC 2023-05-01; last real trade 2023-04-28. yfinance serves the whole history (2015+) as FRCB, OTC from 2023-05-03."
+SIVB,719739,SVB Financial Group,delisted,6022,State commercial banks,true,2023-03-09,,"Nasdaq halted 2023-03-10 before the open; last trade 2023-03-09. No price history in yfinance."
+SBNY,,Signature Bank,delisted,6022,State commercial banks,true,2023-03-10,,"FDIC filer (no SEC CIK). Closed 2023-03-12; last trade 2023-03-10. yfinance has only OTC rows from 2024-08-15."

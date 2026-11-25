@@ -21,6 +21,7 @@ x-airflow-common: &airflow-common
     - ../dq:/opt/airflow/dq
     - ../config:/opt/airflow/config
     - ../warehouse:/opt/airflow/warehouse
+    - ../experiments:/opt/airflow/experiments   # benchmark scripts + results (#49)
     - ../data:/opt/airflow/data   # local run output (failed-ticker CSVs); git-ignored
     - ./scripts:/opt/airflow/scripts
     - warehouse:/opt/warehouse
@@ -115,13 +116,12 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # ---------- #15: Streamlit + DuckDB ----------
-  streamlit:
-    build: ./docker/streamlit
-    image: pairlake-streamlit:latest
+  # ---------- #15 / #9: dashboard (FastAPI + web app) + DuckDB ----------
+  dashboard:
+    build: ./docker/dashboard
+    image: pairlake-dashboard:latest
     env_file: .env
     environment:
-      MINIO_ENDPOINT: http://minio:9000
       WAREHOUSE_DIR: /opt/warehouse
     ports:
       - "8501:8501"
@@ -129,11 +129,11 @@ services:
       - ../dashboard:/opt/dashboard
       - warehouse:/opt/warehouse
     depends_on:
-      minio-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   pgdata:
   miniodata:
-  warehouse:   # DuckDB file(s), shared by Airflow (writer) and Streamlit (reader)
+  warehouse:   # DuckDB file(s), shared by Airflow (writer) and the dashboard (reader)

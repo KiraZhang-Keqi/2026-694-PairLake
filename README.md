@@ -36,4 +36,7 @@ Full instructions: [docs/setup.md](docs/setup.md)
 
 Workflow rules: [CONTRIBUTING.md](CONTRIBUTING.md)
 
+Raw + staging layers for the DAG, warehouse and pairs owners: [docs/handoffs/raw_staging.md](docs/handoffs/raw_staging.md)
+(data sources: [docs/sources.md](docs/sources.md), variants: [docs/variants.md](docs/variants.md))
+
 Issue board is generated from `pairlake_issues.py` — see the docstring at the top of that file.
