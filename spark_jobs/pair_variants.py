@@ -10,6 +10,7 @@ No upstream staging jobs are run here. Their price partitions must already exist
 """
 import argparse
 import datetime as dt
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -100,8 +101,8 @@ def main(argv=None):
     p.add_argument("--sector-csv", default="config/universe_dev.csv")
     p.add_argument("--prices-root", default="s3a://lake/processed/prices")
     p.add_argument("--curated-root", default="s3a://lake/curated")
-    p.add_argument("--comparison-output", default="experiments/variants/compare.parquet")
-    p.add_argument("--flips-output", default="experiments/variants/verdict_flips.parquet")
+    p.add_argument("--comparison-output")
+    p.add_argument("--flips-output")
     p.add_argument("--run-id", default=None)
     args = p.parse_args(argv)
     validate_windows(args.formation_start, args.formation_end, args.test_start, args.test_end)
@@ -111,6 +112,7 @@ def main(argv=None):
         p.error("--variant must name distinct registered variants")
 
     from spark_jobs.common.spark import get_spark
+    from spark_jobs.common.curated import read_window, write_window
     from spark_jobs.pair_variant_compare import compare_variants
     from pyspark.sql import functions as F
     spark = get_spark("pairlake-variant-comparison")
@@ -118,6 +120,7 @@ def main(argv=None):
         sectors = spark.read.option("header", True).csv(args.sector_csv)
         frames = []
         from functools import reduce
+        root = args.curated_root.rstrip("/")
         for variant in variants:
             path = f"{args.prices_root.rstrip('/')}/variant_id={variant}/"
             try:
@@ -136,25 +139,40 @@ def main(argv=None):
                 coint_threshold=args.coint_threshold)
             # Materialize backtest first: later writes can otherwise trigger
             # recomputation of expensive grouped-map transformations.
-            root = args.curated_root.rstrip("/")
             for label, df in (("pair_funnel", final), ("pair_stats", stats),
                               ("signals", signals), ("backtest", backtests)):
-                df.write.mode("overwrite").parquet(f"{root}/{label}/variant_id={variant}/")
-            frames.append((variant, root))
+                start, end = ((args.formation_start, args.formation_end)
+                              if label in ("pair_funnel", "pair_stats")
+                              else (args.test_start, args.test_end))
+                write_window(
+                    df, root, label, variant, start, end,
+                    suffix="grid" if label in ("signals", "backtest") else None)
+            frames.append(variant)
             print(f"variant={variant} finished gold pair outputs")
 
         # Re-read persisted outputs, not unmaterialized Spark lineages.
         funnel_frames = []
         backtest_frames = []
-        for variant, root in frames:
-            funnel_frames.append(spark.read.parquet(f"{root}/pair_funnel/variant_id={variant}/"))
-            backtest_frames.append(spark.read.parquet(f"{root}/backtest/variant_id={variant}/"))
+        for variant in frames:
+            funnel_frames.append(read_window(
+                spark, root, "pair_funnel", variant,
+                args.formation_start, args.formation_end))
+            backtest_frames.append(read_window(
+                spark, root, "backtest", variant,
+                args.test_start, args.test_end, suffix="grid"))
         funnels = reduce(lambda a, b: a.unionByName(b), funnel_frames)
         backtests = reduce(lambda a, b: a.unionByName(b), backtest_frames)
         comparison = compare_variants(funnels, backtests, variants)
-        comparison.write.mode("overwrite").parquet(args.comparison_output)
         flips = comparison.filter(F.col("verdict_changed"))
-        flips.write.mode("overwrite").parquet(args.flips_output)
+        variant_set = hashlib.sha256("\n".join(sorted(variants)).encode()).hexdigest()[:12]
+        comparison_dir = (Path("experiments") / "variants"
+                          / f"formation={args.formation_start}_{args.formation_end}"
+                          / f"test={args.test_start}_{args.test_end}"
+                          / f"variant_set={variant_set}")
+        comparison.write.mode("overwrite").parquet(
+            args.comparison_output or str(comparison_dir / "compare.parquet"))
+        flips.write.mode("overwrite").parquet(
+            args.flips_output or str(comparison_dir / "verdict_flips.parquet"))
         print(f"variants={len(variants)} comparisons={comparison.count()} "
               f"verdict_flip_rows={flips.count()}")
     finally:

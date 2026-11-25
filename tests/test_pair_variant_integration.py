@@ -1,9 +1,12 @@
 """Focused #42 tests for final verdicts, variant comparison, and registry."""
 import pytest
 from pathlib import Path
+from unittest.mock import MagicMock, call
 
 from spark_jobs.pair_variant_compare import finalize_funnel, compare_variants
-from spark_jobs.pair_variants import registered_variants, validate_windows
+from spark_jobs.pair_variants import (
+    main as variants_main, registered_variants, validate_windows,
+)
 
 
 @pytest.fixture(scope="module")
@@ -93,3 +96,78 @@ def test_compare_variants_preserves_absence_and_parameter_metrics(spark):
     missing = backtests.filter(F.col("param_set_id") != "lb30_in1.5_out0.0")
     with pytest.raises(ValueError, match="missing parameter-grid backtest"):
         compare_variants(funnel, missing, ["v1", "v2", "v3"], param_grid=params)
+
+
+def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
+    import hashlib
+
+    import spark_jobs.common.curated as curated
+    import spark_jobs.common.spark as spark_module
+    import spark_jobs.pair_variant_compare as comparison
+    import spark_jobs.pair_variants as variants
+
+    variant_ids = ["v1", "v2"]
+    outputs = [
+        tuple(MagicMock(name=f"{variant}_{label}") for label in
+              ("funnel", "stats", "signals", "backtest"))
+        for variant in variant_ids
+    ]
+    prices = MagicMock()
+    sectors = MagicMock()
+    spark = MagicMock()
+    spark.read.option.return_value.csv.return_value = sectors
+    spark.read.option.return_value.parquet.return_value = prices
+    read_window = MagicMock(return_value=MagicMock())
+    write_window = MagicMock()
+    comparison_frame = MagicMock()
+    flips = MagicMock()
+    comparison_frame.filter.return_value = flips
+    comparison_frame.count.return_value = 12
+    flips.count.return_value = 2
+    compare = MagicMock(return_value=comparison_frame)
+    run_variant = MagicMock(side_effect=outputs)
+
+    monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
+    monkeypatch.setattr(curated, "read_window", read_window)
+    monkeypatch.setattr(curated, "write_window", write_window)
+    monkeypatch.setattr(variants, "registered_variants", lambda _path: variant_ids)
+    monkeypatch.setattr(variants, "run_variant", run_variant)
+    monkeypatch.setattr(comparison, "compare_variants", compare)
+
+    variants_main([
+        "--variants-config", "unused.yml",
+        "--sector-csv", "unused.csv",
+        "--formation-start", "2022-01-03",
+        "--formation-end", "2022-12-30",
+        "--test-start", "2023-01-03",
+        "--test-end", "2023-12-29",
+    ])
+
+    root = "s3a://lake/curated"
+    expected_writes = []
+    for variant, frames in zip(variant_ids, outputs):
+        for label, frame in zip(
+            ("pair_funnel", "pair_stats", "signals", "backtest"), frames
+        ):
+            start, end = (("2022-01-03", "2022-12-30")
+                          if label in ("pair_funnel", "pair_stats")
+                          else ("2023-01-03", "2023-12-29"))
+            suffix = "grid" if label in ("signals", "backtest") else None
+            expected_writes.append(
+                call(frame, root, label, variant, start, end, suffix=suffix)
+            )
+    assert write_window.call_args_list == expected_writes
+    assert read_window.call_args_list == [
+        call(spark, root, "pair_funnel", "v1", "2022-01-03", "2022-12-30"),
+        call(spark, root, "backtest", "v1", "2023-01-03", "2023-12-29",
+             suffix="grid"),
+        call(spark, root, "pair_funnel", "v2", "2022-01-03", "2022-12-30"),
+        call(spark, root, "backtest", "v2", "2023-01-03", "2023-12-29",
+             suffix="grid"),
+    ]
+
+    variant_set = hashlib.sha256("\n".join(sorted(variant_ids)).encode()).hexdigest()[:12]
+    comparison_path = comparison_frame.write.mode.return_value.parquet.call_args.args[0]
+    assert f"formation=2022-01-03_2022-12-30" in comparison_path
+    assert f"test=2023-01-03_2023-12-29" in comparison_path
+    assert f"variant_set={variant_set}" in comparison_path

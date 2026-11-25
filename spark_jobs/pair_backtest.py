@@ -7,6 +7,7 @@ confirm with the team before final merge.
 
 Example (Spark + S3A configured):
  python -m spark_jobs.pair_backtest --variant yf_clean_survivors \
+   --formation-start 2022-01-03 --formation-end 2022-12-30 \
    --test-start 2023-01-03 --test-end 2023-12-29
 """
 import argparse
@@ -152,12 +153,15 @@ def run_backtest(signals, pair_stats, *, variant_id, test_start, test_end,
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", required=True)
+    parser.add_argument("--formation-start", required=True)
+    parser.add_argument("--formation-end", required=True)
     parser.add_argument("--test-start", required=True)
     parser.add_argument("--test-end", required=True)
     parser.add_argument("--prices-root", default="s3a://lake/processed/prices")
     parser.add_argument("--curated-root", default="s3a://lake/curated")
     args = parser.parse_args(argv)
     from spark_jobs.common.spark import get_spark
+    from spark_jobs.common.curated import read_window, write_window
     from spark_jobs.pair_signals import run_signals
 
     spark = get_spark("pairlake-parameter-grid-backtest")
@@ -166,19 +170,18 @@ def main(argv=None):
         prices_root, root = args.prices_root.rstrip("/"), args.curated_root.rstrip("/")
         prices = (spark.read.option("basePath", prices_root)
                   .parquet(f"{prices_root}/variant_id={args.variant}/"))
-        stats_root = f"{root}/pair_stats"
-        stats = (spark.read.option("basePath", stats_root)
-                 .parquet(f"{stats_root}/variant_id={args.variant}/"))
+        stats = read_window(spark, root, "pair_stats", args.variant,
+                            args.formation_start, args.formation_end)
         signals = run_signals(prices, stats, variant_id=args.variant,
                               test_start=args.test_start, test_end=args.test_end,
                               params=PARAM_GRID)
         signals.cache()
-        signals.write.mode("overwrite").parquet(
-            f"{root}/signals/variant_id={args.variant}/")
+        write_window(signals, root, "signals", args.variant,
+                     args.test_start, args.test_end, suffix="grid")
         results = run_backtest(signals, stats, variant_id=args.variant,
                                test_start=args.test_start, test_end=args.test_end)
-        results.write.mode("overwrite").parquet(
-            f"{root}/backtest/variant_id={args.variant}/")
+        write_window(results, root, "backtest", args.variant,
+                     args.test_start, args.test_end, suffix="grid")
         print(f"variant={args.variant} backtests={results.count()} "
               f"elapsed_s={time.perf_counter()-started:.2f}")
     finally:

@@ -1,11 +1,14 @@
 """Consolidated Issue #42 backtest: gross P&L, grid, and curated schema."""
 from datetime import date, timedelta
+from unittest.mock import MagicMock, call
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from spark_jobs.pair_backtest import PARAM_GRID, summarize_path, run_backtest
+from spark_jobs.pair_backtest import (
+    PARAM_GRID, main as backtest_main, run_backtest, summarize_path,
+)
 from spark_jobs.pair_signals import run_signals
 
 
@@ -116,3 +119,40 @@ def test_spark_full_grid_schema_and_parquet(spark, tmp_path):
         "exit_z", "test_start", "test_end", "n_days", "n_trades",
         "days_in_market", "total_return", "sharpe", "max_drawdown", "worst_day"
     }
+
+
+def test_main_reads_formation_stats_and_writes_grid_windows(monkeypatch):
+    import spark_jobs.common.curated as curated
+    import spark_jobs.common.spark as spark_module
+    import spark_jobs.pair_backtest as backtest
+    import spark_jobs.pair_signals as signals
+
+    frame = MagicMock()
+    frame.count.return_value = 18
+    frame.cache.return_value = frame
+    spark = MagicMock()
+    spark.read.option.return_value.parquet.return_value = frame
+    read_window = MagicMock(return_value=frame)
+    write_window = MagicMock()
+
+    monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
+    monkeypatch.setattr(curated, "read_window", read_window)
+    monkeypatch.setattr(curated, "write_window", write_window)
+    monkeypatch.setattr(signals, "run_signals", lambda *_args, **_kwargs: frame)
+    monkeypatch.setattr(backtest, "run_backtest", lambda *_args, **_kwargs: frame)
+
+    backtest_main([
+        "--variant", "v1",
+        "--formation-start", "2022-01-03",
+        "--formation-end", "2022-12-30",
+        "--test-start", "2023-01-03",
+        "--test-end", "2023-12-29",
+    ])
+
+    root = "s3a://lake/curated"
+    read_window.assert_called_once_with(
+        spark, root, "pair_stats", "v1", "2022-01-03", "2022-12-30")
+    assert write_window.call_args_list == [
+        call(frame, root, "signals", "v1", "2023-01-03", "2023-12-29", suffix="grid"),
+        call(frame, root, "backtest", "v1", "2023-01-03", "2023-12-29", suffix="grid"),
+    ]

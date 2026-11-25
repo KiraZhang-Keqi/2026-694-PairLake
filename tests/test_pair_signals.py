@@ -1,11 +1,14 @@
 """Issue #42: pure state-machine and Spark signal-contract tests."""
 from datetime import date, timedelta
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from spark_jobs.pair_signals import assign_positions, param_set_id, validate_params, run_signals
+from spark_jobs.pair_signals import (
+    assign_positions, main as signals_main, param_set_id, run_signals, validate_params,
+)
 
 
 def test_signal_state_machine_no_lookahead_or_automatic_flip():
@@ -124,3 +127,39 @@ def test_rejects_bad_source_data(spark):
         run_signals(dup, stats, variant_id="v1", test_start=str(dates[0]), test_end=str(dates[-1]))
     with pytest.raises(ValueError, match="formation_end"):
         run_signals(prices, stats, variant_id="v1", test_start="2022-12-29", test_end="2023-01-10")
+
+
+def test_main_reads_formation_stats_and_writes_parameter_window(monkeypatch):
+    import spark_jobs.common.curated as curated
+    import spark_jobs.common.spark as spark_module
+    import spark_jobs.pair_signals as signals
+
+    frame = MagicMock()
+    frame.count.return_value = 5
+    spark = MagicMock()
+    spark.read.option.return_value.parquet.return_value = frame
+    read_window = MagicMock(return_value=frame)
+    write_window = MagicMock()
+
+    monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
+    monkeypatch.setattr(curated, "read_window", read_window)
+    monkeypatch.setattr(curated, "write_window", write_window)
+    monkeypatch.setattr(signals, "run_signals", lambda *_args, **_kwargs: frame)
+
+    signals_main([
+        "--variant", "v1",
+        "--formation-start", "2022-01-03",
+        "--formation-end", "2022-12-30",
+        "--test-start", "2023-01-03",
+        "--test-end", "2023-12-29",
+        "--lookback", "60",
+        "--entry-z", "2.0",
+        "--exit-z", "0.5",
+    ])
+
+    root = "s3a://lake/curated"
+    read_window.assert_called_once_with(
+        spark, root, "pair_stats", "v1", "2022-01-03", "2022-12-30")
+    write_window.assert_called_once_with(
+        frame, root, "signals", "v1", "2023-01-03", "2023-12-29",
+        suffix="params-lb60_in2.0_out0.5")

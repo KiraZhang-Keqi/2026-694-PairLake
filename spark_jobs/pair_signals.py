@@ -7,6 +7,7 @@ log-price spreads. This module follows the approved curated contract.
 
 Example:
   python -m spark_jobs.pair_signals --variant yf_clean_survivors \
+    --formation-start 2022-01-03 --formation-end 2022-12-30 \
     --test-start 2023-01-03 --test-end 2023-12-29
 """
 
@@ -170,6 +171,8 @@ def run_signals(prices, pair_stats, *, variant_id, test_start, test_end,
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", required=True)
+    parser.add_argument("--formation-start", required=True)
+    parser.add_argument("--formation-end", required=True)
     parser.add_argument("--test-start", required=True)
     parser.add_argument("--test-end", required=True)
     parser.add_argument("--lookback", type=int, default=60)
@@ -179,19 +182,23 @@ def main(argv=None):
     parser.add_argument("--curated-root", default="s3a://lake/curated")
     args = parser.parse_args(argv)
     from spark_jobs.common.spark import get_spark
+    from spark_jobs.common.curated import read_window, write_window
+
     spark = get_spark("pairlake-pair-signals")
     try:
         start = time.perf_counter()
         price_root, curated_root = args.prices_root.rstrip("/"), args.curated_root.rstrip("/")
         prices = (spark.read.option("basePath", price_root)
                   .parquet(f"{price_root}/variant_id={args.variant}/"))
-        stats = (spark.read.option("basePath", f"{curated_root}/pair_stats")
-                 .parquet(f"{curated_root}/pair_stats/variant_id={args.variant}/"))
+        stats = read_window(spark, curated_root, "pair_stats", args.variant,
+                            args.formation_start, args.formation_end)
         signals = run_signals(prices, stats, variant_id=args.variant,
                               test_start=args.test_start, test_end=args.test_end,
                               params=((args.lookback, args.entry_z, args.exit_z),))
-        signals.write.mode("overwrite").parquet(
-            f"{curated_root}/signals/variant_id={args.variant}/")
+        write_window(
+            signals, curated_root, "signals", args.variant,
+            args.test_start, args.test_end,
+            suffix=f"params-{param_set_id(args.lookback, args.entry_z, args.exit_z)}")
         print(f"variant={args.variant} signals={signals.count()} elapsed_s={time.perf_counter()-start:.2f}")
     finally:
         spark.stop()
