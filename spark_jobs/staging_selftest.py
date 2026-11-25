@@ -26,6 +26,7 @@ DAYS = [D(2024, 6, d) for d in (3, 4, 5, 6, 7, 10, 11, 12, 13, 14)]
 START, END = DAYS[0], DAYS[-1]
 AT = pd.Timestamp("2024-07-01", tz="UTC")
 VID = "yf_clean_pit"
+RENAME = D(2024, 6, 10)  # OLDX -> NEWX, inside the window (FB -> META is outside it)
 
 
 class Recorder:
@@ -62,6 +63,7 @@ def raw_rows():
         add("SPLT", day, 50.0 + i / 10)                      # 2:1 on 06-07, served split-adjusted
         add("JUMP", day, {3: 45.0, 7: 90.0}.get(i, 30.0))    # +50 % on 06-06, +200 % on 06-12 (and back)
         add("DEAD", day, 5.0 + i / 10)                       # delisted 06-11
+        add("OLDX" if day < RENAME else "NEWX", day, 40.0 + i / 10)  # symbol change OLDX -> NEWX on 06-10
     add("GAP1", DAYS[0], 99.0, at=AT - pd.Timedelta(days=1))  # superseded by the later ingestion
     add("GAP1", DAYS[1], 10.1)                                # exact duplicate
     add("NDAT", None, 1.0)                                    # null trade_date (two rows: none may vanish)
@@ -91,7 +93,8 @@ def build_lake(lake):
         pa.schema([("ticker", pa.string()), ("successor_ticker", pa.string()), ("is_delisted", pa.bool_()),
                    ("delist_date", pa.date32())]))
     put(lake, "raw/ticker_changes/source=manual/dt=2024-07-01",
-        pd.DataFrame([dict(old_ticker="FB", new_ticker="META", change_date=D(2022, 6, 9))]),
+        pd.DataFrame([dict(old_ticker="FB", new_ticker="META", change_date=D(2022, 6, 9)),
+                      dict(old_ticker="OLDX", new_ticker="NEWX", change_date=RENAME)]),
         pa.schema([("old_ticker", pa.string()), ("new_ticker", pa.string()), ("change_date", pa.date32())]))
     put(lake, "processed/calendar",
         pd.DataFrame([dict(trade_date=d, is_trading_day=d in DAYS)
@@ -163,6 +166,16 @@ def full(lake):
         c = rec.checks[r.dq_result_id - 1]
         assert (c["ticker"], c["date_from"]) == (r.ticker, r.trade_date)
 
+    # ticker change (#75), mapping on: one continuous NEWX history, one ticker_change issue with action fix
+    old_days = [d for d in DAYS if d < RENAME]
+    tc = [c for c in rec.checks if c["check_name"] == "ticker_change" and not c["passed"]]
+    assert [(c["ticker"], c["action"], c["rows_failed"], c["date_from"], c["date_to"]) for c in tc] == \
+        [("NEWX", "fix", len(old_days), old_days[0], old_days[-1])], tc
+    assert tc[0]["detail"]["old_ticker"] == "OLDX" and tc[0]["detail"]["mapped"] is True
+    nx = px.loc["NEWX"]
+    assert list(nx.index) == DAYS and "OLDX" not in px.index.get_level_values(0)
+    assert set(nx.loc[old_days, "source_ticker"]) == {"OLDX"} and nx.ret_1d.abs().max() < 0.01  # no break at the rename
+
     # raw profile: NVDA-style fake drop stays in, logged once as split_not_adjusted
     with patched(lake, Recorder()) as rec:
         assert both(*window, vid="yf_raw_survivors") == (0, 0), rec.runs
@@ -170,6 +183,13 @@ def full(lake):
     assert r.loc[("SPLT", D(2024, 6, 7)), "ret_1d"] < -0.45
     split = [c for c in rec.checks if (c.get("detail") or {}).get("reason") == "split_not_adjusted" and not c["passed"]]
     assert [(c["ticker"], c["date_from"]) for c in split] == [("SPLT", D(2024, 6, 7))]
+
+    # ticker change, mapping off: two separate histories, same issue logged with action warn
+    tc = [c for c in rec.checks if c["check_name"] == "ticker_change" and not c["passed"]]
+    assert [(c["ticker"], c["action"], c["rows_failed"]) for c in tc] == [("NEWX", "warn", len(old_days))], tc
+    assert tc[0]["detail"]["mapped"] is False
+    assert list(r.loc["OLDX"].index) == old_days and list(r.loc["NEWX"].index) == [d for d in DAYS if d >= RENAME]
+    print("ticker change OK (mapped: fix, one history; not mapped: warn, two histories)")
 
     # re-run with stale partitions: inside the window removed, outside kept
     stale = [f"{p}/variant_id={VID}{c}" for p, c in (("processed/prices", ""), ("processed/prices_clean", ""),

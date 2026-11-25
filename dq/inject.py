@@ -10,7 +10,17 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
-SCENARIOS = ("price_x100", "dropped_day", "duplicate_day", "corrupt_schema", "corrupt_parquet")
+SCENARIOS = ("price_x100", "dropped_day", "duplicate_day", "old_symbol", "corrupt_schema", "corrupt_parquet")
+TICKER_CHANGES = Path(__file__).resolve().parents[1] / "config" / "ticker_changes.csv"
+
+
+def old_symbol_of(new_ticker, change_date):
+    """Old symbol of a rename in config/ticker_changes.csv (e.g. META, 2022-06-09 -> FB)."""
+    ch = pd.read_csv(TICKER_CHANGES, parse_dates=["change_date"])
+    hit = ch[(ch.new_ticker.str.upper() == new_ticker.upper()) & (ch.change_date.dt.date == change_date)]
+    if hit.empty:
+        raise ValueError(f"no rename to {new_ticker} on {change_date} in {TICKER_CHANGES.name}")
+    return hit.old_ticker.iloc[0]
 
 
 def read_parquet(path):
@@ -61,6 +71,19 @@ def apply_scenario(df, scenario, ticker, trade_date):
         duplicated = out.loc[mask].copy()
         out = pd.concat([out, duplicated], ignore_index=True)
         return out, len(duplicated)
+
+    if scenario == "old_symbol":
+        # #75: label the rows before a rename with the old symbol, as a download made before the rename has them.
+        # yfinance now serves the whole history under the new symbol (META), so the mapping is only exercised this way.
+        # --ticker = new symbol, --date = change_date from config/ticker_changes.csv.
+        old = old_symbol_of(ticker, trade_date)
+        mask = (out["ticker"].astype(str).str.upper() == ticker.upper()) & (
+            pd.to_datetime(out["trade_date"]).dt.date < trade_date
+        )
+        if not mask.any():
+            raise ValueError(f"no {ticker} rows before {trade_date}")
+        out.loc[mask, "ticker"] = old
+        return out, int(mask.sum())
 
     raise ValueError(f"unknown scenario {scenario}")
 

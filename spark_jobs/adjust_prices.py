@@ -7,6 +7,8 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
 
 1. ticker_mapping   `ticker` = new symbol for rows of an old symbol **before** its change_date (raw/ticker_changes);
                     `source_ticker` keeps the raw symbol. Off: ticker = source_ticker.
+                    Either way one `ticker_change` issue per change with old-symbol rows in the window (#75):
+                    major, fix when mapped, warn when the two histories stay apart.
 2. universe         securities = latest raw/securities snapshot (manual wins), matched on ticker or successor_ticker.
                     survivors: delisted securities dropped (logged `universe_filter`, not quarantined).
                     pit: rows after delist_date -> quarantine `after_delist`.
@@ -32,6 +34,7 @@ import datetime as dt
 import sys
 
 from pyspark.sql import Window, functions as F
+from pyspark.sql.utils import AnalysisException
 
 from dq import meta_log
 from dq.checks import Check, Expression, NotNull, PriceJump, UniqueKey
@@ -83,6 +86,35 @@ def securities_lookup(spark):
     w = Window.partitionBy("key").orderBy("prio")
     return (keys.withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
             .select("key", F.col("ticker").alias("security_ticker"), "is_delisted", "delist_date"))
+
+
+def log_ticker_changes(spark, win, run_id, vid, mapped, rows_checked):
+    """#75: one `ticker_change` issue per known symbol change (raw/ticker_changes) with rows of the old symbol before
+    its change_date in the window. With ticker_mapping on the rows were relabelled to the new symbol, so the
+    security has one continuous history: action `fix`. Off: old and new symbol stay two shorter histories and pairs
+    with the new symbol lose the years before the change: action `warn`. Logged with the new symbol as ticker, so
+    dq/impact.py links the issue to that security's pairs. No ticker-change list ingested yet: nothing is logged."""
+    try:
+        ch = latest_snapshot(spark, f"{LAKE}/raw/ticker_changes/").select("old_ticker", "new_ticker", "change_date")
+    except AnalysisException:
+        return
+    hits = (win.join(F.broadcast(ch), (win.source_ticker == ch.old_ticker) & (win.trade_date < ch.change_date))
+            .groupBy("old_ticker", "new_ticker", "change_date")
+            .agg(F.count(F.lit(1)).alias("rows"), F.min("trade_date").alias("d0"), F.max("trade_date").alias("d1"))
+            .orderBy("new_ticker").collect())
+    action = "fix" if mapped else "warn"
+    if not hits:
+        meta_log.log_check(run_id, "staging.prices", "ticker_change", "major", action, True, variant_id=vid,
+                           rows_checked=rows_checked, rows_failed=0)
+        return
+    for h in hits:
+        meta_log.log_check(
+            run_id, "staging.prices", "ticker_change", "major", action, False, variant_id=vid,
+            rows_checked=rows_checked, rows_failed=h.rows, ticker=h.new_ticker, date_from=h.d0, date_to=h.d1,
+            detail={"old_ticker": h.old_ticker, "new_ticker": h.new_ticker, "change_date": str(h.change_date),
+                    "mapped": mapped,
+                    "effect": f"{h.old_ticker} rows relabelled {h.new_ticker}: one continuous history" if mapped
+                    else f"{h.old_ticker} and {h.new_ticker} kept apart: {h.new_ticker} history starts {h.change_date}"})
 
 
 def split_events(spark):
@@ -165,6 +197,7 @@ def main(argv=None):
         else:
             df = df.withColumn("ticker", F.col("source_ticker"))
         n_mapped = df.where(F.col("ticker") != F.col("source_ticker")).count()
+        log_ticker_changes(spark, df.where(in_window), run_id, vid, variant["ticker_mapping"], rows_in)
 
         # 2. universe
         sec = securities_lookup(spark)
