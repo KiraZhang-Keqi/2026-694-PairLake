@@ -5,8 +5,10 @@ fact_backtest_result (idempotent, one variant per run).
     python warehouse/load_curated.py --variant yf_clean_survivors --tables pair_funnel,backtest
     python warehouse/load_curated.py --variant yf_raw_survivors --source-dir /tmp/curated --no-meta   # local files
 
-Input: s3://lake/curated/<table>/variant_id=<id>/*.parquet (docs/contracts/curated.md), or the same layout under
---source-dir. A table with no files is skipped (not emptied), so the job can run before #39-#43 produce everything.
+Input: s3://lake/curated/<table>/variant_id=<id>/window=<start>_<end>[__<output-set>]/*.parquet
+(docs/contracts/curated.md), or the same layout under --source-dir. Legacy flat files are used only when no
+window-scoped files exist for that table and variant. A table with no files is skipped; an empty window Parquet
+file still replaces its encoded window.
 
 In one transaction per variant: for every table, DELETE the variant's rows of the window found in the input, then
 INSERT the input (docs/contracts/warehouse.md rule 4):
@@ -30,6 +32,7 @@ Exit codes: 0 ok, 1 error (run failed), 2 a check blocked (run blocked).
 """
 import argparse
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -62,8 +65,32 @@ class Blocked(Exception):
 def files_for(con, table, variant_id, source_dir=None):
     if source_dir:
         d = Path(source_dir) / table / f"variant_id={variant_id}"
-        return sorted(str(p) for p in d.glob("*.parquet")) if d.is_dir() else []
-    return lake_files(con, f"{LAKE}/curated/{table}/variant_id={variant_id}/*.parquet")
+        if not d.is_dir():
+            return []
+        windowed = sorted(str(p) for p in d.glob("window=*/*.parquet"))
+        return windowed or sorted(str(p) for p in d.glob("*.parquet"))
+    base = f"{LAKE}/curated/{table}/variant_id={variant_id}"
+    windowed = lake_files(con, f"{base}/window=*/*.parquet")
+    return sorted(set(windowed or lake_files(con, f"{base}/*.parquet")))
+
+
+WINDOW_PATH = re.compile(
+    r"(?:^|/)window=(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})(?:__[^/]+)?(?:/|$)"
+)
+
+
+def windows_for(files):
+    """Return unique date windows encoded in curated paths."""
+    windows = set()
+    for path in files:
+        normalized = str(path).replace("\\", "/")
+        if "/window=" not in normalized:
+            continue
+        match = WINDOW_PATH.search(normalized)
+        if not match:
+            raise ValueError(f"invalid curated window path: {path}")
+        windows.add((match.group(1), match.group(2)))
+    return sorted(windows)
 
 
 def _security_sql(ticker_col, date_col, out_col):
@@ -133,20 +160,39 @@ def checks(con, table):
     return out
 
 
-def load(con, table, variant_key):
+def load(con, table, variant_key, windows=()):
     """Delete-then-insert of the input's window; returns (deleted, inserted). Caller owns the transaction."""
     fact, _, cols = TABLES[table]
     src = f"src_{table}"
     if table in ("pair_funnel", "pair_stats"):
-        where = f"formation_end_key IN (SELECT DISTINCT formation_end_key FROM {src})"
+        date_key = "formation_end_key"
         keys = ["security_key_a", "security_key_b", "formation_end_key"] + (["sector_key"] if table == "pair_funnel" else [])
     elif table == "backtest":
-        where = f"test_start_key IN (SELECT DISTINCT test_start_key FROM {src})"
+        date_key = "test_start_key"
         keys = ["test_start_key"]
     else:
-        where = f"date_key BETWEEN (SELECT min(date_key) FROM {src}) AND (SELECT max(date_key) FROM {src})"
+        date_key = "date_key"
         keys = ["date_key"]
-    deleted = con.execute(f"DELETE FROM {fact} WHERE variant_key = ? AND {where}", [variant_key]).fetchall()[0][0]
+
+    if windows:
+        if table in ("pair_funnel", "pair_stats"):
+            bounds = sorted({(end, end) for _, end in windows})
+        elif table == "backtest":
+            bounds = sorted({(start, start) for start, _ in windows})
+        else:
+            bounds = sorted(set(windows))
+        where = "(" + " OR ".join(
+            f"{date_key} IN (SELECT date_key FROM dim_date WHERE date BETWEEN ? AND ?)"
+            for _ in bounds
+        ) + ")"
+        params = [variant_key, *(value for bound in bounds for value in bound)]
+    else:
+        if table in ("pair_funnel", "pair_stats", "backtest"):
+            where = f"{date_key} IN (SELECT DISTINCT {date_key} FROM {src})"
+        else:
+            where = f"{date_key} BETWEEN (SELECT min({date_key}) FROM {src}) AND (SELECT max({date_key}) FROM {src})"
+        params = [variant_key]
+    deleted = con.execute(f"DELETE FROM {fact} WHERE variant_key = ? AND {where}", params).fetchall()[0][0]
     all_cols = ["variant_key"] + keys + cols
     inserted = con.execute(f"""INSERT INTO {fact} ({', '.join(all_cols)}, run_id)
                                SELECT {', '.join(all_cols)}, getvariable('run_id') FROM {src}""").fetchall()[0][0]
@@ -201,7 +247,7 @@ def run(con, meta_log, run_id, variant_id, tables, source_dir=None):
         res = checks(con, t)
         log_checks(meta_log, run_id, variant_id, t, n, res)
         failed += [(t, name, k, bad) for name, ok, k, bad in res if not ok]
-        staged[t] = n
+        staged[t] = (n, windows_for(files))
         print(f"  {t:<12} {len(files)} files, {n} rows", flush=True)
     if failed:
         raise Blocked("; ".join(f"{t}.{name}: {k} rows ({', '.join(bad.ticker.astype(str).head(10))})"
@@ -209,8 +255,8 @@ def run(con, meta_log, run_id, variant_id, tables, source_dir=None):
     con.execute("SET VARIABLE run_id = ?", [run_id])
     con.execute("BEGIN")
     out = {}
-    for t, n in staged.items():
-        deleted, inserted = load(con, t, variant_key)
+    for t, (n, windows) in staged.items():
+        deleted, inserted = load(con, t, variant_key, windows)
         out[t] = (n, deleted, inserted)
     con.execute("COMMIT")
     for t, (n, d, i) in out.items():
