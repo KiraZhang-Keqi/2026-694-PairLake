@@ -63,9 +63,9 @@ docker compose -f infra/docker-compose.yml exec airflow-scheduler \
   --conf '{"variant":"yf_raw_survivors"}'
 ```
 
-This DAG v1 intentionally excludes pair/signal/backtest/curated tasks. Those
-belong to Issue #45 DAG v2 and remain blocked until their prerequisite
-implementations are available on the checkout.
+This document records the v1 execution evidence. The current DAG extends that
+chain with pair screening, daily signals/backtesting, curated loading, impact
+tracking, and post-load curated checks; see [Daily DAG v2](daily_dag_v2.md).
 
 ## Executed verification
 
