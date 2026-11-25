@@ -24,6 +24,7 @@ from dq.checks import Check, CheckResult, Expression, NotNull, RowCountGt, Schem
 from dq.runner import DQBlocked, apply_checks, print_summary, raw_quarantine
 from ingestion.common import BUCKET, DEV_UNIVERSE, base_parser, ingestion_date, log, read_tickers, s3
 from ingestion.prices import SCHEMA
+from ingestion.prices import trading_days
 
 EXPECTED = {f.name: str(f.type) for f in SCHEMA}
 
@@ -79,6 +80,74 @@ def quality_stage(files, fs, run_id, dataset_id, quarantine, universe):
     return len(out), summary["rows_quarantined"]
 
 
+def holiday_no_data(day):
+    """A no-file window is successful on a holiday but blocked on a trading day."""
+    return trading_days(day, day) == 0
+
+
+def verified_holiday_detail(run_id, source, day):
+    """Check extraction metadata: an holiday is accepted only when extraction recorded no batch/API errors."""
+    from dq import meta_log
+
+    task_id = f"prices_{source}"
+    with meta_log.connect().cursor() as cur:
+        cur.execute(
+            """SELECT run_id FROM meta.pipeline_runs
+               WHERE dag_id = 'pairlake_daily'
+                 AND task_id = %s
+                 AND logical_date = %s
+                 AND status = 'success'
+               ORDER BY started_at DESC LIMIT 1""",
+            (task_id, day),
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    extraction_run_id = row[0]
+    with meta_log.connect().cursor() as cur:
+        cur.execute(
+            """SELECT detail FROM meta.dq_check_results
+               WHERE run_id = %s
+                 AND check_name = 'failed_tickers_pct'
+               ORDER BY checked_at DESC LIMIT 1""",
+            (extraction_run_id,),
+        )
+        detail_row = cur.fetchone()
+    if not detail_row:
+        return None
+    detail = detail_row[0]
+    if not isinstance(detail, dict):
+        return None
+    if detail.get("expected_zero_rows") is not True:
+        return None
+    if detail.get("trading_days") != 0:
+        return None
+    window = detail.get("window")
+    if window != [day, day] and window != [day.isoformat(), day.isoformat()]:
+        return None
+    if detail.get("rate_limit_errors", 0) != 0:
+        return None
+    reasons = detail.get("reasons", {})
+    if not isinstance(reasons, dict):
+        return None
+    if any(reason != "no rows in window" for reason in reasons.values()):
+        return None
+    return detail
+
+
+def pure_verified_holiday(detail, day):
+    """Pure predicate used by unit tests; no database or network access."""
+    if not isinstance(detail, dict) or detail.get("expected_zero_rows") is not True:
+        return False
+    if detail.get("trading_days") != 0 or detail.get("rate_limit_errors", 0) != 0:
+        return False
+    window = detail.get("window")
+    if window not in ([day, day], [day.isoformat(), day.isoformat()]):
+        return False
+    reasons = detail.get("reasons", {})
+    return isinstance(reasons, dict) and all(reason == "no rows in window" for reason in reasons.values())
+
+
 def main(argv=None):
     p = base_parser(__doc__.splitlines()[0])
     p.add_argument("--stage", choices=["schema", "quality", "all"], default="all")
@@ -95,6 +164,28 @@ def main(argv=None):
     quarantine = raw_quarantine("prices", args.source, day)
     try:
         if not files:
+            detail = verified_holiday_detail(run_id, args.source, day) if holiday_no_data(day) else None
+            if detail:
+                meta_log.log_check(
+                    run_id,
+                    dataset_id,
+                    "row_count_gt",
+                    "major",
+                    "warn",
+                    True,
+                    rows_checked=0,
+                    rows_failed=0,
+                    detail={"reason": "NYSE holiday; no trading day and no raw files expected", "dt": day.isoformat()},
+                )
+                meta_log.log_run_end(
+                    run_id,
+                    rows_in=0,
+                    rows_out=0,
+                    rows_quarantined=0,
+                    status="success",
+                )
+                log.info("no raw files for holiday dt=%s: downstream work will have no rows", day)
+                return 0
             raise DQBlocked(RowCountGt(0), CheckResult(False, 0, 1, None, {"files": 0}))
         rows_in = rows_out = rows_q = 0
         if args.stage in ("schema", "all"):

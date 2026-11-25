@@ -158,6 +158,16 @@ def trading_days(start, end):
         return len(pd.bdate_range(start, end))
 
 
+def _has_verified_holiday_no_data(rows_out, trading_count, rate_limit_errors, failed):
+    return (
+        rows_out == 0
+        and trading_count == 0
+        and rate_limit_errors == 0
+        and bool(failed)
+        and all(reason == "no rows in window" for _, reason in failed)
+    )
+
+
 def write_failed_csv(failed, source, day, run_id):
     path = FAILED_DIR / source / f"dt={day}" / f"{run_id}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -218,10 +228,15 @@ def ingest(tickers, start, end, *, source="yfinance", day, run_id=None, batch_si
             log.info("batch %d: %d tickers, %d rows", b, len(chunk), len(out))
             time.sleep(sleep)
 
+        trading_count = trading_days(start, end)
+        expected_zero_rows = _has_verified_holiday_no_data(
+            rows_out, trading_count, rate_limit_errors, failed
+        )
         failed_pct = len(failed) / max(len(tickers), 1)
         detail = {"failed": [t for t, _ in failed], "reasons": dict(failed), "files": len(paths),
                   "seconds": round(time.time() - t0, 1), "rate_limit_errors": rate_limit_errors,
-                  "window": [start, end]}
+                  "window": [start, end], "expected_zero_rows": expected_zero_rows,
+                  "trading_days": trading_count}
         meta_log.log_check(run_id, dataset_id, "failed_tickers_pct", "minor", "warn", failed_pct < 0.02,
                            rows_checked=len(tickers), rows_failed=len(failed), detail=detail)
         note = None
@@ -229,7 +244,10 @@ def ingest(tickers, start, end, *, source="yfinance", day, run_id=None, batch_si
             csv = write_failed_csv(failed, source, day, run_id)
             note = f"failed tickers {len(failed)}/{len(tickers)} ({failed_pct:.1%}): {', '.join(t for t, _ in failed)}"
             log.warning("%s -> %s", note, csv)
-        blocked = rows_out == 0 and not allow_empty and trading_days(start, end) > 0
+        if expected_zero_rows:
+            note = "NYSE holiday; no trading data expected"
+            log.info("%s", note)
+        blocked = rows_out == 0 and not allow_empty and trading_count > 0
         meta_log.log_check(run_id, dataset_id, "row_count_gt", "major", "block" if blocked else "warn",
                            not blocked, rows_checked=rows_out, rows_failed=0, detail={"min_rows": 1})
         meta_log.log_run_end(run_id, rows_in=len(tickers), rows_out=rows_out, rows_quarantined=0,
