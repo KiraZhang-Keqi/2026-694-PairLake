@@ -15,18 +15,26 @@ Endpoints (page -> issue)
   /api/pairs       all pairs + data-dependent suggestions           Pair lookup (#47)
   /api/pair        one pair across all variants                     Pair lookup (#47)
   /api/zscore      signal series of one pair for two variants       Stories + Pair lookup
+  /api/me, /api/login, /api/logout                                  sign-in (auth.py)
+
+Access (auth.py): with AUTH_ENABLED=1 every data endpoint needs a signed-in user. Researchers read the results;
+operators also get the task-run log with error messages and each check's technical detail and quarantine path.
+Those fields are removed on the server for researchers. With sign-in off (local default) everyone is an operator.
 """
 import json
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import auth
 from data import STAGES, Source
 
 WEB = Path(__file__).resolve().parent / "web"
+auth.check_config()
+signed_in = [Depends(auth.require("researcher"))]
 app = FastAPI(title="PairLake dashboard", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
@@ -63,9 +71,41 @@ def variant_order(s):
     return s.q("SELECT variant_id FROM dim_variant ORDER BY variant_key").variant_id.tolist()
 
 
+# ---------------------------------------------------------------- sign-in
+
+@app.get("/api/me")
+def me(request: Request):
+    """Who is signed in. Never 401, so the web app can decide whether to show the sign-in screen."""
+    if not auth.enabled():
+        return {"auth": False, **auth.LOCAL_USER}
+    u = auth.read_token(request.cookies.get(auth.COOKIE, ""))
+    return {"auth": True, "user": u and u["user"], "role": u and u["role"]}
+
+
+@app.post("/api/login")
+def login(request: Request, username: str = Body(...), password: str = Body(...)):
+    if not auth.enabled():
+        return {"auth": False, **auth.LOCAL_USER}
+    u = auth.authenticate(username.strip(), password)
+    if not u:
+        raise HTTPException(401, "wrong username or password")
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    res = JSONResponse({"auth": True, **u})
+    res.set_cookie(auth.COOKIE, auth.make_token(u["user"], u["role"]), max_age=auth.SESSION_DAYS * 86400,
+                   httponly=True, samesite="lax", secure=https, path="/")
+    return res
+
+
+@app.post("/api/logout")
+def logout():
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(auth.COOKIE, path="/")
+    return res
+
+
 # ---------------------------------------------------------------- meta + overview
 
-@app.get("/api/meta")
+@app.get("/api/meta", dependencies=signed_in)
 def meta(source: str | None = None):
     s = Source(source)
     if not s.ok:
@@ -82,7 +122,7 @@ def meta(source: str | None = None):
             "variants": rec(v[v.variant_id.isin(present)]), "scenarios": rec(sc)}
 
 
-@app.get("/api/overview")
+@app.get("/api/overview", dependencies=signed_in)
 def overview(source: str | None = None):
     s = src_or_404(source)
     issues = s.q("SELECT count(*) AS n, count(*) FILTER (WHERE severity = 'critical') AS crit FROM summary_issue_list")
@@ -108,7 +148,7 @@ def _stats(df):
             "worst": num(df.worst_day.min()), "trades": int(t.n_trades.fillna(0).sum())}
 
 
-@app.get("/api/story")
+@app.get("/api/story", dependencies=signed_in)
 def story(scenario: str, a: str | None = None, b: str | None = None, source: str | None = None):
     s = src_or_404(source)
     sc = s.q("SELECT * FROM summary_scenarios WHERE scenario_id = ?", (scenario,))
@@ -187,7 +227,7 @@ def story(scenario: str, a: str | None = None, b: str | None = None, source: str
 
 # ---------------------------------------------------------------- pairs (#47)
 
-@app.get("/api/pairs")
+@app.get("/api/pairs", dependencies=signed_in)
 def pairs(source: str | None = None):
     s = src_or_404(source)
     cmp = compare(s)
@@ -209,7 +249,7 @@ def _pair_issues(s, pair):
     return df
 
 
-@app.get("/api/pair")
+@app.get("/api/pair", dependencies=signed_in)
 def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str | None = None):
     s = src_or_404(source)
     pc = s.q("SELECT * FROM summary_variant_compare WHERE pair_id = ?", (id,))
@@ -248,7 +288,7 @@ def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str
             "signal_variants": sig, "default_a": da, "default_b": db}
 
 
-@app.get("/api/zscore")
+@app.get("/api/zscore", dependencies=signed_in)
 def zscore(pair: str, a: str, b: str, source: str | None = None):
     s = src_or_404(source)
     z = s.q("""SELECT variant_id, trade_date, zscore, signal, position FROM summary_pair_zscore
@@ -298,8 +338,11 @@ ISSUES_SQL = """
 
 @app.get("/api/pipeline")
 def pipeline(variant: str | None = None, run_day: str | None = None, latest: bool = True,
-             source: str | None = None):
+             source: str | None = None, user: dict = Depends(auth.require("researcher"))):
+    """Researchers get the summary (steps, issue log, pass rate, counts); the task-run log with its
+    error messages is operator-only and is left out of the response for researchers."""
     s = src_or_404(source)
+    operator = auth.is_operator(user)
     runs = s.mq("""SELECT run_id, task_id, variant_id, logical_date, started_at, ended_at, status, rows_in,
                           rows_out, rows_quarantined, error
                    FROM meta.pipeline_runs ORDER BY started_at DESC LIMIT 2000""")
@@ -333,7 +376,8 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
     kpis = {"runs": len(r), "bad": len(bad), "issues": len(i),
             "by_severity": {sev: int((i.severity == sev).sum()) for sev in ("critical", "major", "minor")},
             "quarantined": int(r.rows_quarantined.fillna(0).sum()),
-            "latest_problem": rec(bad.head(1)[["task_id", "status", "error"]])[0] if len(bad) else None}
+            "latest_problem": rec(bad.head(1)[["task_id", "status"] + (["error"] if operator else [])])[0]
+            if len(bad) else None}
 
     ch = checks[checks.run_id.isin(set(r.run_id))].copy()
     passrate = []
@@ -353,11 +397,16 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
     rcols = ["status", "task_id", "variant_id", "started_at", "duration_s", "rows_in", "rows_out", "rows_quarantined",
              "error"]
     return {"live": s.meta_live(), "filters": filters, "kpis": kpis, "steps": steps, "issues": rec(i[icols]),
-            "passrate": passrate, "runs": rec(r[rcols].head(300))}
+            "passrate": passrate, "runs": rec(r[rcols].head(300)) if operator else None}
+
+
+OPERATOR_ONLY_ISSUE_FIELDS = ("detail", "quarantine_path", "run_id")
 
 
 @app.get("/api/issue")
-def issue(id: int, source: str | None = None):
+def issue(id: int, source: str | None = None, user: dict = Depends(auth.require("researcher"))):
+    """One issue and the pairs it touched. The check's raw detail, the quarantine path and the run id
+    are operator-only."""
     s = src_or_404(source)
     it = s.mq(ISSUES_SQL + " AND c.result_id = ?", (id,))
     if it.empty:
@@ -374,6 +423,9 @@ def issue(id: int, source: str | None = None):
         x["detail"] = json.loads(x["detail"]) if x.get("detail") else None
     except ValueError:
         pass
+    if not auth.is_operator(user):
+        for k in OPERATOR_ONLY_ISSUE_FIELDS:
+            x.pop(k, None)
     return {"issue": x, "impact": rec(imp), "pairs": pairs_}
 
 

@@ -69,10 +69,58 @@ async function api(path, params = {}) {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
   if (state.source) q.set("source", state.source);
-  const res = await fetch(`/api/${path}?${q}`);
+  const res = await fetch(`/api/${path}?${q}`, { credentials: "same-origin" });
   const body = await res.json();
+  if (res.status === 401) { state.me = { auth: true, user: null }; throw new SignInNeeded(); }
   if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
+}
+
+// ------------------------------------------------------------------ sign-in (only when the server has it on)
+class SignInNeeded extends Error {}
+const isOperator = () => !state.me?.auth || state.me.role === "operator";
+
+async function loadMe() {
+  state.me = await (await fetch("/api/me", { credentials: "same-origin" })).json();
+  const box = document.getElementById("account");
+  box.innerHTML = state.me.auth && state.me.user
+    ? `<span class="account-who" title="Signed in as ${esc(state.me.user)}">${esc(state.me.user)} <b>${esc(state.me.role)}</b></span>
+       <button class="icon-btn guide-btn" id="logout-btn">Sign out</button>` : "";
+  document.getElementById("logout-btn")?.addEventListener("click", async () => {
+    await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+    Object.assign(state, { me: null, meta: null, pairs: null, pipe: null, custom: null });
+    location.hash = "#/"; route();
+  });
+}
+
+function pageSignIn() {
+  document.getElementById("statusbar").innerHTML = "";
+  document.getElementById("source-badge").innerHTML = "";
+  $app().innerHTML = `
+    <form class="signin" id="signin" autocomplete="on">
+      <div class="crumb">PairLake</div>
+      <h1>Sign in</h1>
+      <p>Use one of the sample accounts listed on the project page. <b>Researchers</b> read the results;
+        <b>operators</b> also see the pipeline's run log, error messages and quarantined data.</p>
+      <label class="field">Username<input id="si-user" name="username" autocomplete="username" required></label>
+      <label class="field">Password<input id="si-pass" name="password" type="password" autocomplete="current-password" required></label>
+      <div class="signin-err" id="si-err" role="alert"></div>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p class="muted" style="font-size:12px">You stay signed in on this browser for 7 days.</p>
+    </form>`;
+  const f = document.getElementById("signin");
+  document.getElementById("si-user").focus();
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("si-err"), btn = f.querySelector("button");
+    btn.disabled = true; err.textContent = "";
+    try {
+      const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: document.getElementById("si-user").value, password: document.getElementById("si-pass").value }) });
+      if (!res.ok) { err.textContent = (await res.json()).error || "Sign-in failed."; return; }
+      state.me = null; state.meta = null; route();
+    } finally { btn.disabled = false; }
+  });
 }
 
 // ------------------------------------------------------------------ building blocks
@@ -444,7 +492,7 @@ async function pagePipeline() {
       stat("Open data issues", int(k.issues), sevLine),
       stat("Rows quarantined", int(k.quarantined), "held back from research"),
     ])}
-    ${k.latest_problem ? `<p class="table-note">Latest problem run: ${runTag(k.latest_problem.status)} <code>${esc(k.latest_problem.task_id)}</code> ${esc(k.latest_problem.error || "no message")}</p>` : ""}
+    ${k.latest_problem ? `<p class="table-note">Latest problem run: ${runTag(k.latest_problem.status)} <code>${esc(k.latest_problem.task_id)}</code> ${isOperator() ? esc(k.latest_problem.error || "no message") : `<span class="muted">(error messages are shown to operators)</span>`}</p>` : ""}
 
     <div class="section" data-tour="pipeline-map">${section(1, "Pipeline map", "Daily pipeline, steps 1–8: run count and the data issues each step caught.")}
       <div class="steps">${d.steps.map((s) => {
@@ -479,7 +527,9 @@ async function pagePipeline() {
     <div class="section" data-tour="trends">${section(3, "Trends & run history", "")}
       <div class="subtabs"><button class="subtab on" data-sub="pass">Check pass rate by layer</button><button class="subtab" data-sub="runs">Run history</button></div>
       <div id="sub-pass"><div class="card chart-card"><div class="chart" id="pass"></div><p class="chart-note">Share of data-quality checks passed, per layer and day.</p></div></div>
-      <div id="sub-runs" hidden>${table([
+      <div id="sub-runs" hidden>${d.runs === null
+        ? `<div class="empty">The task-run log, with error messages and row counts per run, is available to operators. Sign in with an operator account to see it.</div>`
+        : table([
         { label: "Status", html: (r) => runTag(r.status) },
         { label: "Task", html: (r) => `<code>${esc(r.task_id)}</code>` },
         { label: "Data version", html: (r) => r.variant_id ? esc(vname(r.variant_id)) : `<span class="muted">–</span>` },
@@ -544,7 +594,8 @@ async function issueDetail(id) {
         { label: "Decision", html: (r) => r.verdict_changed ? tag("major", "Changed") : `<span class="muted">same</span>` },
       ], d.impact, { rowAttr: (r) => `class="rowlink" data-go="#/pair/${encodeURIComponent(r.pair_id)}"` })}`
       : `<p class="muted" style="font-size:12.5px;margin:0">No pair impact recorded: no pair's window overlaps this issue, or the impact job has not run yet.${d.pairs.length ? ` Pairs with this ticker: ${d.pairs.slice(0, 12).map((p) => `<a class="mono" href="#/pair/${encodeURIComponent(p)}">${esc(p)}</a>`).join(", ")}` : ""}</p>`}
-    ${x.detail ? `<details><summary>Technical detail</summary><pre class="json">${esc(JSON.stringify(x.detail, null, 2))}</pre></details>` : ""}
+    ${x.detail ? `<details><summary>Technical detail</summary><pre class="json">${esc(JSON.stringify(x.detail, null, 2))}</pre></details>`
+      : isOperator() ? "" : `<p class="muted" style="font-size:12px;margin:8px 0 0">The check's technical detail and the location of the quarantined rows are shown to operators.</p>`}
   </div>`;
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -785,6 +836,8 @@ async function route() {
   endTour(false);
   state.page = null;
   try {
+    if (!state.me) await loadMe();
+    if (state.me.auth && !state.me.user) { pageSignIn(); return; }
     if (!state.meta) await loadMeta();
     if (!state.meta.source) {
       $app().innerHTML = `${header({ crumb: "Setup", title: "No data yet", lead: "Run <code>make demo-data</code> for demo data, or run the pipeline and <code>make summaries</code>." })}`;
@@ -802,6 +855,7 @@ async function route() {
       setTimeout(() => { if (state.page === key && !tour.key) startTour(key); }, 400);
     }
   } catch (e) {
+    if (e instanceof SignInNeeded) { await loadMe(); pageSignIn(); return; }  // session expired or revoked
     $app().innerHTML = `<div class="error"><b>Something went wrong.</b> ${esc(e.message)}</div>`;
   }
 }

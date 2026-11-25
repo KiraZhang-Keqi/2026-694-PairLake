@@ -41,3 +41,27 @@ make curated VARIANT=yf_clean_survivors && make impact && make summaries
 
 The `dashboard/` folder is bind-mounted, so code edits show up after a browser refresh. Rebuild only when
 the Dockerfile changes. Fonts load from Google Fonts and fall back to system fonts offline.
+
+## Sign-in and roles
+
+Off by default: `make up` serves the dashboard with no login, and everyone is treated as an operator.
+Turn it on only for the deployed site, in `infra/.env` or the host's environment ([auth.py](auth.py)):
+
+```bash
+AUTH_ENABLED=1
+DASHBOARD_SECRET=<at least 16 random characters>      # signs the session cookie
+DASHBOARD_USERS=<user>:researcher:<hash>,<user>:operator:<hash>
+docker compose -f infra/docker-compose.yml exec dashboard python auth.py hash     # prints a <hash>
+```
+
+| Data | Researcher | Operator |
+|---|---|---|
+| Overview, impact analysis, pair explorer | read | read |
+| Data quality: pipeline map, issue log, pass rate, issue → pairs | read | read |
+| Task-run log with error messages (`/api/pipeline` `runs`, `latest_problem.error`) | – | read |
+| A check's raw detail, quarantine path and run id (`/api/issue`) | – | read |
+
+The rules are enforced in the API: every data endpoint returns 401 without a valid session, and the operator-only
+fields are removed on the server for researchers. Sessions are HttpOnly cookies signed with HMAC-SHA256 and valid
+for 7 days; removing a user or changing their role in `DASHBOARD_USERS` ends their session. Passwords are stored as
+PBKDF2-SHA256 hashes. `python auth.py --selftest` checks hashing, expiry and tampered cookies.

@@ -240,6 +240,20 @@ pre.json { font: 11.5px/1.5 var(--mono); background: var(--bg); border: 1px soli
 .glossary dt { font-weight: 600; margin-top: 12px; } .glossary dd { margin: 2px 0 0; color: var(--text-2); }
 .glossary .close { position: absolute; right: 12px; top: 12px; border-color: transparent; }
 
+/* sign-in (only when the server has AUTH_ENABLED) */
+.account { display: inline-flex; align-items: center; gap: 6px; }
+.account-who { font-size: 12px; color: #c9d3e1; white-space: nowrap; }
+.account-who b { color: #f2b632; font-weight: 600; margin-left: 2px; }
+.signin { max-width: 380px; margin: 48px auto; display: grid; gap: 12px; }
+.signin h1 { font: 700 28px/1.15 var(--serif); }
+.signin p { margin: 0; color: var(--text-2); font-size: 13.5px; }
+.signin input { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong);
+  padding: 6px 9px; height: 36px; width: 100%; }
+.signin input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.signin .btn.primary { height: 36px; color: var(--bg); }
+.signin-err { color: var(--critical); font-size: 13px; min-height: 1em; }
+@media (max-width: 640px) { .account-who { display: none; } }
+
 /* guided tour: dim the page, cut a hole around the target, popover with an arrow */
 .guide-btn { width: auto; padding: 0 9px; font-weight: 600; font-size: 12px; }
 .tour { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
