@@ -1,5 +1,5 @@
 .PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
-.PHONY: up down reset logs ps check smoke meta bench-row-col bench-joins
+.PHONY: up down reset logs ps check smoke meta bench-row-col idempotency-june idempotency-backfill failure-tests
 
 COMPOSE = docker compose -f infra/docker-compose.yml
 
@@ -66,6 +66,19 @@ bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
 
 # #56: broadcast vs. shuffle join of processed/prices with dim_security -> experiments/joins/results/
-#      needs `make warehouse`;  make bench-joins ARGS="--scale 5 --runs 3"
+#      needs `make warehouse`;  make bench-joins ARGS="--scale 2 --runs 3"
+.PHONY: bench-joins
 bench-joins:
 	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/joins/bench.py $(ARGS)
+
+# #36: rerun and backfill count evidence
+idempotency-june:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --date 2024-06-10 --label rerun --output experiments/idempotency/counts.csv
+
+idempotency-backfill:
+	$(COMPOSE) exec -T airflow-scheduler airflow dags backfill -s 2024-05-01 -e 2024-05-31 pairlake_daily
+	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --start 2024-05-01 --end 2024-05-31 --label backfill --output experiments/idempotency/counts.csv
+
+# #38: focused fault-injection unit tests
+failure-tests:
+	python -m unittest tests.test_failure_handling tests.test_idempotency_counts -v

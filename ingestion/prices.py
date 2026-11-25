@@ -49,6 +49,11 @@ YF_COLUMNS = {"Open": "open", "High": "high", "Low": "low", "Close": "close", "A
               "Volume": "volume", "Dividends": "dividends", "Stock Splits": "stock_splits"}
 FAILED_DIR = ROOT / "data" / "ingestion" / "failed_tickers"
 FETCH_COLS = ["ticker", "trade_date", *YF_COLUMNS.values()]  # what every fetcher returns, also when empty
+TIINGO_API_URL = os.environ.get(
+    "TIINGO_API_URL",
+    "https://api.tiingo.com/tiingo/daily/{ticker}/prices",
+)
+TIINGO_TIMEOUT_SECONDS = float(os.environ.get("TIINGO_TIMEOUT_SECONDS", "30"))
 
 
 # yf.download swallows per-ticker errors and only logs them ("['X', 'Y']: <error>"): a rate-limited ticker looks
@@ -111,9 +116,22 @@ def fetch_tiingo(tickers, start, end):
         raise RuntimeError("TIINGO_API_KEY is not set in infra/.env")
     frames = []
     for t in tickers:
-        r = requests.get(f"https://api.tiingo.com/tiingo/daily/{t.lower()}/prices",
-                         params={"startDate": start.isoformat(), "endDate": end.isoformat(), "format": "json"},
-                         headers={"Authorization": f"Token {token}"}, timeout=30)
+        url = TIINGO_API_URL.format(ticker=t.lower(), ticker_upper=t.upper())
+
+        def request_tiingo():
+            return requests.get(
+                url,
+                params={"startDate": start.isoformat(), "endDate": end.isoformat(), "format": "json"},
+                headers={"Authorization": f"Token {token}"},
+                timeout=TIINGO_TIMEOUT_SECONDS,
+            )
+
+        r = with_retry(
+            request_tiingo,
+            tries=3,
+            base_delay=0.01,
+            what=f"Tiingo request {t}",
+        )
         if r.status_code == 404:  # unknown ticker: not an error of the run, just no data
             continue
         if r.status_code == 429:
@@ -156,6 +174,16 @@ def trading_days(start, end):
         return len(mcal.get_calendar("NYSE").valid_days(start, end))
     except ImportError:
         return len(pd.bdate_range(start, end))
+
+
+def _has_verified_holiday_no_data(rows_out, trading_count, rate_limit_errors, failed):
+    return (
+        rows_out == 0
+        and trading_count == 0
+        and rate_limit_errors == 0
+        and bool(failed)
+        and all(reason == "no rows in window" for _, reason in failed)
+    )
 
 
 def write_failed_csv(failed, source, day, run_id):
@@ -218,10 +246,19 @@ def ingest(tickers, start, end, *, source="yfinance", day, run_id=None, batch_si
             log.info("batch %d: %d tickers, %d rows", b, len(chunk), len(out))
             time.sleep(sleep)
 
+        trading_count = trading_days(start, end)
+        expected_zero_rows = _has_verified_holiday_no_data(
+            rows_out, trading_count, rate_limit_errors, failed
+        )
+        failed_due_to_error = any(
+            reason.startswith("batch error:") or reason.startswith("error:")
+            for _, reason in failed
+        )
         failed_pct = len(failed) / max(len(tickers), 1)
         detail = {"failed": [t for t, _ in failed], "reasons": dict(failed), "files": len(paths),
                   "seconds": round(time.time() - t0, 1), "rate_limit_errors": rate_limit_errors,
-                  "window": [start, end]}
+                  "window": [start, end], "expected_zero_rows": expected_zero_rows,
+                  "trading_days": trading_count}
         meta_log.log_check(run_id, dataset_id, "failed_tickers_pct", "minor", "warn", failed_pct < 0.02,
                            rows_checked=len(tickers), rows_failed=len(failed), detail=detail)
         note = None
@@ -229,16 +266,20 @@ def ingest(tickers, start, end, *, source="yfinance", day, run_id=None, batch_si
             csv = write_failed_csv(failed, source, day, run_id)
             note = f"failed tickers {len(failed)}/{len(tickers)} ({failed_pct:.1%}): {', '.join(t for t, _ in failed)}"
             log.warning("%s -> %s", note, csv)
-        blocked = rows_out == 0 and not allow_empty and trading_days(start, end) > 0
+        if expected_zero_rows:
+            note = "NYSE holiday; no trading data expected"
+            log.info("%s", note)
+        blocked = rows_out == 0 and not allow_empty and trading_count > 0 and not failed_due_to_error
+        status = "failed" if failed_due_to_error else ("blocked" if blocked else "success")
         meta_log.log_check(run_id, dataset_id, "row_count_gt", "major", "block" if blocked else "warn",
                            not blocked, rows_checked=rows_out, rows_failed=0, detail={"min_rows": 1})
         meta_log.log_run_end(run_id, rows_in=len(tickers), rows_out=rows_out, rows_quarantined=0,
-                             status="blocked" if blocked else "success",
-                             error="no rows for a window with trading days" if blocked else note)
+                             status=status,
+                             error=("ingestion API/batch failure" if failed_due_to_error
+                                    else ("no rows for a window with trading days" if blocked else note)))
         log.info("done: %d rows, %d files, %d/%d tickers failed, %.0fs", rows_out, len(paths), len(failed),
                  len(tickers), time.time() - t0)
-        return {"status": "blocked" if blocked else "success", "run_id": run_id, "rows_out": rows_out,
-                "failed": failed}
+        return {"status": status, "run_id": run_id, "rows_out": rows_out, "failed": failed}
     except Exception as e:
         meta_log.log_run_end(run_id, status="failed", error=repr(e))
         raise
@@ -259,7 +300,7 @@ def main(argv=None):
     tickers = read_tickers(args.tickers_file, args.tickers)
     res = ingest(tickers, args.start, args.end, source=args.source, day=day, run_id=args.run_id,
                  batch_size=args.batch_size, sleep=args.sleep)
-    return 2 if res["status"] == "blocked" else 0
+    return {"success": 0, "failed": 1, "blocked": 2}[res["status"]]
 
 
 if __name__ == "__main__":

@@ -240,6 +240,31 @@ pre.json { font: 11.5px/1.5 var(--mono); background: var(--bg); border: 1px soli
 .glossary dt { font-weight: 600; margin-top: 12px; } .glossary dd { margin: 2px 0 0; color: var(--text-2); }
 .glossary .close { position: absolute; right: 12px; top: 12px; border-color: transparent; }
 
+/* guided tour: dim the page, cut a hole around the target, popover with an arrow */
+.guide-btn { width: auto; padding: 0 9px; font-weight: 600; font-size: 12px; }
+.tour { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
+.tour[hidden] { display: none; }
+.tour-block { position: fixed; inset: 0; pointer-events: auto; background: rgba(10,14,22,.6); transition: clip-path .25s ease; }
+.tour-hole { position: fixed; outline: 2px solid #f2b632; transition: top .25s ease, left .25s ease, width .25s ease, height .25s ease; }
+.tour-pop { position: fixed; width: 330px; max-width: calc(100vw - 24px); pointer-events: auto; background: var(--bg); color: var(--text);
+  border-top: 3px solid #f2b632; padding: 14px 16px 12px; box-shadow: 0 18px 50px rgba(0,0,0,.35); transition: top .25s ease, left .25s ease; }
+.tour-pop h3 { font: 700 17px/1.3 var(--serif); margin: 2px 0 6px; }
+.tour-pop p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+.tour-pop p b { color: var(--text); }
+.tour-count { font-size: 11.5px; font-weight: 600; color: var(--b); }
+.tour-btns { display: flex; align-items: center; gap: 6px; }
+.tour-btns .btn[hidden] { display: none; }
+.tour-btns .btn.primary { color: var(--bg); }  /* readable in both themes (dark accent is light blue) */
+.tour-skip { border: 0; background: none; padding: 0; cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.tour-skip:hover { color: var(--text); text-decoration: underline; }
+.tour-arrow { position: absolute; width: 14px; height: 14px; background: var(--bg); transform: translate(-50%, -50%) rotate(45deg); }
+.tour-pop[data-side="bottom"] .tour-arrow { top: -3px; background: #f2b632; }
+.tour-pop[data-side="top"] .tour-arrow { top: 100%; }
+.tour-pop[data-side="right"] .tour-arrow { left: 0; }
+.tour-pop[data-side="left"] .tour-arrow { left: 100%; }
+.tour-pop[data-side="none"] .tour-arrow { display: none; }
+@media (prefers-reduced-motion: reduce) { .tour-block, .tour-hole, .tour-pop { transition: none; } }
+
 .foot { margin-top: 32px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--border-strong); padding-top: 8px; line-height: 1.6; }
 
 @media (max-width: 1100px) {
