@@ -1,0 +1,4 @@
+query_id,query_name,no_index_ms,with_index_ms,speedup
+Q1_point,Point lookup: one security by ticker and date range,84.46,5.92,14.27
+Q2_range,Date range: all securities for a one-month period,68.78,20.78,3.31
+Q3_join,Join: find prices and security names for a date range,104.88,4.39,23.89
