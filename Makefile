@@ -71,6 +71,12 @@ dashboard:
 bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
 
+# #56: broadcast vs. shuffle join of processed/prices with dim_security -> experiments/joins/results/
+#      needs `make warehouse`;  make bench-joins ARGS="--scale 2 --runs 3"
+.PHONY: bench-joins
+bench-joins:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/joins/bench.py $(ARGS)
+
 # #36: rerun and backfill count evidence
 idempotency-june:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --date 2024-06-10 --label rerun --output experiments/idempotency/counts.csv
