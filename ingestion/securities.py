@@ -7,7 +7,12 @@ Writes three snapshots under dt=<ingestion date> (docs/contracts/raw.md):
   * raw/ticker_changes/source=manual/ config/ticker_changes.csv (FB -> META)
   * raw/securities/source=sec/       SEC company_tickers_exchange.json + SIC from data.sec.gov submissions
                                      (SIC looked up for the --tickers-file universe, or every ticker with --all-sic).
-                                     Needs SEC_USER_AGENT in infra/.env; skipped with a warning if it is missing.
+                                     Reads SEC's own files if they were downloaded (see below), else asks SEC
+                                     (SEC_USER_AGENT in infra/.env); skipped with a warning if neither is there.
+
+SEC files saved with a browser, for networks where SEC answers scripts with 403:
+  config/company_tickers_exchange.json   https://www.sec.gov/files/company_tickers_exchange.json
+  data/sec/submissions.zip               https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip
 
 Then checks, per universe ticker (match on ticker or successor_ticker, manual row wins):
   * sector_coverage: SIC -> sector via config/sic_to_sector.csv
@@ -15,9 +20,11 @@ Then checks, per universe ticker (match on ticker or successor_ticker, manual ro
 
 Exit codes: 0 ok, 1 error (run logged as failed).
 """
+import json
 import os
 import sys
 import time
+import zipfile
 
 import pandas as pd
 import pyarrow as pa
@@ -54,6 +61,8 @@ CHANGES_CSV = ROOT / "config" / "ticker_changes.csv"
 SECTORS_CSV = ROOT / "config" / "sic_to_sector.csv"
 SEC_TICKERS = "https://www.sec.gov/files/company_tickers_exchange.json"
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+LOCAL_TICKERS = ROOT / "config" / "company_tickers_exchange.json"
+LOCAL_SUBMISSIONS = ROOT / "data" / "sec" / "submissions.zip"
 
 
 def load_manual(ingested_at):
@@ -80,12 +89,55 @@ def _sec_get(url, session):
     return r.json()
 
 
+def sec_available():
+    """SEC can be asked (SEC_USER_AGENT) or both of its files were downloaded."""
+    return bool(os.getenv("SEC_USER_AGENT")) or (LOCAL_TICKERS.exists() and LOCAL_SUBMISSIONS.exists())
+
+
+def sec_session():
+    session = requests.Session()
+    if os.getenv("SEC_USER_AGENT"):
+        session.headers["User-Agent"] = os.environ["SEC_USER_AGENT"]
+    return session
+
+
+def _saved(path):
+    return f"{path} (saved {time.strftime('%Y-%m-%d', time.gmtime(path.stat().st_mtime))})"
+
+
+def sec_ticker_list(session):
+    """SEC's current ticker list as a DataFrame (cik, name, ticker, exchange): downloaded file first, else SEC."""
+    if LOCAL_TICKERS.exists():
+        log.info("SEC ticker list from %s", _saved(LOCAL_TICKERS))
+        raw = json.loads(LOCAL_TICKERS.read_text())
+    else:
+        raw = with_retry(_sec_get, SEC_TICKERS, session, what="SEC company_tickers_exchange")
+    return pd.DataFrame(raw["data"], columns=raw["fields"])
+
+
+class Submissions:
+    """SEC company records by CIK: from the downloaded submissions.zip, else from data.sec.gov."""
+
+    def __init__(self, session):
+        self.session = session
+        self.zip = zipfile.ZipFile(LOCAL_SUBMISSIONS) if LOCAL_SUBMISSIONS.exists() else None
+        if self.zip:
+            log.info("SEC submissions from %s", _saved(LOCAL_SUBMISSIONS))
+
+    def get(self, cik):
+        if self.zip:
+            try:
+                return json.loads(self.zip.read(f"CIK{int(cik):010d}.json"))
+            except KeyError:  # company newer than the file
+                if not os.getenv("SEC_USER_AGENT"):
+                    raise
+        return with_retry(_sec_get, SEC_SUBMISSIONS.format(cik=int(cik)), self.session, what=f"SEC CIK {cik}")
+
+
 def load_sec(ingested_at, sic_tickers):
     """Current SEC ticker list; SIC + description from submissions for tickers in sic_tickers (None = all)."""
-    session = requests.Session()
-    session.headers["User-Agent"] = os.environ["SEC_USER_AGENT"]
-    raw = with_retry(_sec_get, SEC_TICKERS, session, what="SEC company_tickers_exchange")
-    df = pd.DataFrame(raw["data"], columns=raw["fields"])
+    session = sec_session()
+    df, submissions = sec_ticker_list(session), Submissions(session)
     df["ticker"] = df["ticker"].str.upper()
     df["sic"], df["sic_description"] = pd.NA, None
     wanted = df if sic_tickers is None else df[df.ticker.isin(sic_tickers)]
@@ -93,7 +145,7 @@ def load_sec(ingested_at, sic_tickers):
     sic = {}
     for cik in wanted.cik.unique():
         try:
-            sub = with_retry(_sec_get, SEC_SUBMISSIONS.format(cik=int(cik)), session, what=f"SEC CIK {cik}")
+            sub = submissions.get(cik)
             sic[cik] = (int(sub["sic"]) if sub.get("sic") else None, sub.get("sicDescription"))
         except Exception as e:
             log.error("SIC lookup CIK %s failed: %s", cik, e)
@@ -163,8 +215,9 @@ def main(argv=None):
         write_parquet(changes, f"raw/ticker_changes/source=manual/dt={day}/part-0.parquet", CHANGES_SCHEMA, fs)
         frames, rows_out = [manual], len(manual) + len(changes)
 
-        if args.skip_sec or not os.getenv("SEC_USER_AGENT"):
-            log.warning("SEC part skipped (%s)", "--skip-sec" if args.skip_sec else "SEC_USER_AGENT not set in infra/.env")
+        if args.skip_sec or not sec_available():
+            log.warning("SEC part skipped (%s)", "--skip-sec" if args.skip_sec else
+                        "SEC_USER_AGENT not set in infra/.env and no downloaded SEC files")
         else:
             sec = load_sec(ingested_at, None if args.all_sic else set(universe))
             write_parquet(sec, f"raw/securities/source=sec/dt={day}/part-0.parquet", SCHEMA, fs)
