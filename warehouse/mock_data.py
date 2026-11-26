@@ -92,7 +92,7 @@ def true_prices(days, rng):
     df.iloc[i1 + 1:, df.columns.get_loc("AVGO")] *= np.linspace(1.25, 1.0, len(days) - i1 - 1)
     # First Republic: run in March 2023, sub-dollar after the failure
     k = days.index(dt.date(2023, 3, 1))
-    frc = df["FRCB"].to_numpy()
+    frc = df["FRCB"].to_numpy(copy=True)
     tail = np.concatenate([np.linspace(1, 0.08, 45), np.full(n - k - 45, 0.08)])
     frc[k:] = frc[k] * tail * np.exp(np.cumsum(rng.normal(0, 0.05, n - k)))
     after = [d > FRC_DELIST for d in days]
