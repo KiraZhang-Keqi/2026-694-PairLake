@@ -304,8 +304,30 @@ function foot() {
 
 // ------------------------------------------------------------------ page: impact analysis
 async function pageStories(id) {
-  const scs = state.meta.scenarios;
-  if (!id || !scs.find((s) => s.scenario_id === id)) { location.replace(`#/stories/${scs[0].scenario_id}`); return; }
+  const scs = state.meta.scenarios || [];
+
+  if (!scs.length) {
+    $app().innerHTML = `
+      ${header({
+        crumb: "Impact analysis",
+        title: "Impact analysis",
+        lead: "How data-quality controls affect research conclusions."
+      })}
+      ${panel(
+        "No comparisons available",
+        `<p>No impact scenarios are available for the current data versions.</p>
+         <p>Historical pair analysis has been completed, but comparing
+         how data-quality controls change research decisions requires
+         additional data variants and scenario results.</p>`
+      )}
+      ${foot()}`;
+    return;
+  }
+
+  if (!id || !scs.find((s) => s.scenario_id === id)) {
+    location.replace(`#/stories/${scs[0].scenario_id}`);
+    return;
+  }
   const custom = state.custom && state.custom.id === id ? state.custom : null;
   const d = await api("story", { scenario: id, a: custom?.a, b: custom?.b });
   const s = d.scenario, A = d.stats.a, B = d.stats.b, a = d.a, b = d.b;
