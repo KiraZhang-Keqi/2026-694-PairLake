@@ -113,10 +113,12 @@ Why 2022–2024: every variant covers the same years (Tiingo only has 2022–202
 Dropping columns does not help: DuckDB already compresses the repeated strings.
 
 **Measured after the reload:** 3,684,899 rows (the extra 188 are one daily DAG test day, 2026-11-24, in
-`yf_raw_survivors`), DuckDB file **290 MiB**. The table above leaves out the primary key `(variant_key, security_key,
-date_key)`, whose index adds about 110 MiB: the same rows without it take 177 MiB. So the warehouse is above the
-256 MB recommendation (not a graded limit) unless the primary key is dropped; `load_prices.py` already blocks duplicate
-keys before it writes. Open decision for the team.
+`yf_raw_survivors`). With the primary key `(variant_key, security_key, date_key)` the file was 290 MiB: the key's index
+alone took about 110 MiB. The key was dropped (2026-11-29, see the warehouse contract); the loader keeps the grain
+unique. **DuckDB file now: 177 MiB (186 MB)**, under the 256 MB target with room for the pair results.
+
+Note: the warehouse contract counts the ≥ 1 M rows on **one** variant (#19). One yfinance variant has 853,078–853,410
+rows in 2022–2024; the whole table has 3.68 M. The course rule ("your primary table") is met; the contract rule is not.
 
 The lake is not cut: MinIO keeps 2020–2024 (raw and staging), so the warehouse can be reloaded with a longer window:
 
