@@ -179,6 +179,17 @@ A new version starts when `ticker`, `name` or `sector_key` changes. Example: Met
 `FB` valid to 2022-06-08 and `META` from 2022-06-09. The as-of query for 2022-01-01 returns `FB`, for
 2023-01-01 `META`. The ETF that reuses `FB` from 2025 gets a **different** `security_id`.
 
+Merge rules (`merge_dim_security` in `warehouse/init_db.py`, tested in `tests/test_dim_security_scd2.py`):
+
+* **Ticker change** (`config/ticker_changes.csv` or `raw/ticker_changes`): the security gets one segment per ticker;
+  a change that arrives later splits the existing segment, and the existing version keeps its key.
+* **`name` / `sector_key` change** (new securities snapshot): the version open at the load's `--as-of` date (default:
+  the run day) is closed (`valid_to` = as-of − 1, `is_current` = false) and a new version opens on the as-of date.
+  Segments that ended before the as-of date keep the attributes they were recorded with.
+* **`cik`, `delisted_on`** are corrections, not history: overwritten on every version of the security.
+* Exactly one `is_current` version per `security_id`, no overlapping validity ranges, `security_key` never reused or
+  changed. Re-running with the same input changes nothing.
+
 ### `dim_variant` — one row per data variant
 | Column | Type | Notes |
 |---|---|---|
@@ -315,3 +326,4 @@ pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
 | 2026-11-17 | DDL in `warehouse/ddl.sql` (#32): `dim_variant.config_hash` added; FKs documented, not declared (DuckDB blocks UPDATE/DELETE on referenced rows, which SCD2 and delete-then-insert need) |
 | 2026-11-18 | Dashboard summary tables (#46) in `warehouse/summaries.sql`: `summary_variant_compare`, `summary_issue_impact`, `summary_issue_list`, `summary_pair_audit`, `summary_dq_daily`, `summary_pair_zscore`, `summary_scenarios`, plus `meta_*` snapshot tables and `meta.*` views over them. Derived, rebuilt on every refresh; no fact or dimension changed |
 | 2026-10-22 | Sign-off by C (owner): meta tables re-checked column by column against `warehouse/meta_ddl.sql` (#24, merged) — no differences; pair fact grains match the curated contract (#22, PR #96). No content changes. |
+| 2026-11-29 | `dim_security` SCD2 merge rules (#34): name / sector changes open a new version at the load's as-of date; `cik` / `delisted_on` are overwritten. No column changes |
