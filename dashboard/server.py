@@ -65,6 +65,13 @@ def variant_order(s):
 
 # ---------------------------------------------------------------- meta + overview
 
+@app.get("/api/status")
+def status():
+    """Warehouse contents for the No-data page: answers even when no source has summaries."""
+    from data import status as warehouse_status
+    return warehouse_status()
+
+
 @app.get("/api/meta")
 def meta(source: str | None = None):
     s = Source(source)
@@ -229,7 +236,8 @@ def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str
                          "reason": x.reject_detail if isinstance(x.reject_detail, str) else None,
                          "corr": num(x["corr"]), "p": num(x.coint_pvalue), "sharpe": num(x.sharpe),
                          "ret": num(x.total_return), "trades": None if pd.isna(x.n_trades) else int(x.n_trades),
-                         "worst": num(x.worst_day)})
+                         "worst": num(x.worst_day), "corr_threshold": num(x.corr_threshold),
+                         "coint_threshold": num(x.coint_threshold)})
     iss = _pair_issues(s, id)
     groups = []
     if len(iss):
@@ -244,7 +252,10 @@ def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str
         da, db = sh.idxmax(), sh.idxmin()
     else:
         da, db = (sig[0], sig[-1]) if sig else (None, None)
-    return {"pair": id, "sector": pc.sector.iloc[0], "variants": variants, "verdicts": verdicts, "issues": groups,
+    thresholds = {k: num(pc[k].dropna().iloc[0]) if pc[k].notna().any() else None
+                  for k in ("corr_threshold", "coint_threshold")}
+    return {"pair": id, "sector": pc.sector.iloc[0], **thresholds, "variants": variants, "verdicts": verdicts,
+            "issues": groups,
             "signal_variants": sig, "default_a": da, "default_b": db}
 
 
