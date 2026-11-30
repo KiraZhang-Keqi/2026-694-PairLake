@@ -64,7 +64,7 @@ point-in-time difference the survivorship scenario (#53) shows.
 |---|---|---|
 | File | `config/universe_milestone.csv` (1,200 tickers) | `config/universe_full.csv` (≈ 5,000–6,000 tickers) |
 | Content | dev universe + largest companies on the SEC list | dev universe + all NYSE + Nasdaq common stocks + former S&P 500 members |
-| Window | 2020-01-01 → 2024-12-31 (contains the dev window) | 2016-10-01 → 2026-09-30 |
+| Window | 2020-01-01 → 2024-12-31 downloaded; **2022-01-01 → 2024-12-31 in the warehouse** (see below) | 2016-10-01 → 2026-09-30 |
 | Expected rows | > 1 M (estimate until measured) | ≈ 11 M (estimate until measured) |
 
 Run inside the Airflow image (prefix: `docker compose -f infra/docker-compose.yml exec -T airflow-scheduler`):
@@ -91,7 +91,54 @@ The backfill prints a Markdown section (rows per year, size, runtime, failed tic
 * The dev universe rule `[WUR]$` dropped common stocks whose symbol ends in W, U or R (NOW, MU, PLTR, UBER, SNOW).
   `ingestion/universe.py` only drops 5-letter Nasdaq symbols; `universe_dev.csv` itself is unchanged.
 
-**Measured:** pending (not run yet).
+**Measured (2026-11-25):** 1,161 of 1,200 tickers have yfinance prices (38 return no rows for 2020–2024, plus SIVB,
+which only Tiingo has); 1,396,925 raw rows 2020–2024. Tiingo: 190 of the 191 dev tickers, 2022–2024, 137,789 rows.
+
+### Warehouse scope: 2022–2024 (decided 2026-11-29)
+
+The course asks for ≥ 1 M rows in the primary table and recommends keeping the whole database under about 256 MB
+(a free host). With 2020–2024 in all six variants, `fact_daily_price` had 5,855,340 rows and the DuckDB file was 504 MB
+(461 MB compacted). Measured alternatives (`fact_daily_price` alone, copied without its primary key):
+
+| Option | Rows | Size |
+|---|---:|---:|
+| 6 variants, 2020–2024, 1,200 tickers (before) | 5,855,340 | 461 MB |
+| **6 variants, 2022–2024, 1,200 tickers (chosen)** | **3,684,711** | **182 MB** |
+| 6 variants, 2020–2024, 500 tickers | 2,763,361 | 158 MB |
+| 4 yfinance variants, 2022–2024 | 3,412,652 | 173 MB |
+| chosen option without `run_id`, `source_ticker` | 3,684,711 | 189 MB |
+
+Why 2022–2024: every variant covers the same years (Tiingo only has 2022–2024), the scenario events are inside
+(SVB, Signature, First Republic in 2023; the 2022 and 2024 splits), and it leaves about 70 MB for the pair results.
+Dropping columns does not help: DuckDB already compresses the repeated strings.
+
+**Measured after the reload:** 3,684,899 rows (the extra 188 are one daily DAG test day, 2026-11-24, in
+`yf_raw_survivors`), DuckDB file **290 MiB**. The table above leaves out the primary key `(variant_key, security_key,
+date_key)`, whose index adds about 110 MiB: the same rows without it take 177 MiB. So the warehouse is above the
+256 MB recommendation (not a graded limit) unless the primary key is dropped; `load_prices.py` already blocks duplicate
+keys before it writes. Open decision for the team.
+
+The lake is not cut: MinIO keeps 2020–2024 (raw and staging), so the warehouse can be reloaded with a longer window:
+
+```bash
+python warehouse/init_db.py --tickers-file config/universe_milestone.csv
+python warehouse/load_prices.py --variant <variant> --start 2022-01-01 --end 2026-12-31     # once per variant
+```
+
+### Sharing the data
+
+MinIO and DuckDB live on each laptop. Rebuilding them needs the hand-downloaded SEC file (1.5 GB), the yfinance
+backfill and about 5 hours of Tiingo downloads. Instead, one person exports a snapshot and the others restore it:
+
+```bash
+make snapshot-export                                            # -> data/snapshots/pairlake.tar
+make snapshot-restore FILE=data/snapshots/pairlake.tar          # add ARGS=--force to replace existing data
+```
+
+The snapshot holds all of `raw/` and `quarantine/raw/`, `processed/` and `quarantine/staging/` from 2022-01-01, and a
+compacted copy of the DuckDB file ([warehouse/snapshot.py](../warehouse/snapshot.py)); on 2026-11-29 that was 11,650 objects and a 728 MiB
+file, exported in under a minute. Share it outside git (data never goes in git). Restoring needs the containers
+running (`make up`).
 
 ## Full universe
 

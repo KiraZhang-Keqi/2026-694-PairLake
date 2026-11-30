@@ -3,6 +3,7 @@
     python warehouse/init_db.py                        # /opt/warehouse/pairlake.duckdb, dev universe
     python warehouse/init_db.py --tickers-file config/universe_full.csv
     python warehouse/init_db.py --ddl-only             # tables only, no lake / meta access
+    python warehouse/init_db.py --as-of 2026-11-29     # effective date of attribute changes (default today)
 
 Safe to re-run (daily DAG or after a config change):
   * ddl.sql        CREATE ... IF NOT EXISTS
@@ -10,10 +11,15 @@ Safe to re-run (daily DAG or after a config change):
                    pandas_market_calendars when the lake has none yet (fresh stack), so the DoD holds on a fresh volume
   * dim_sector     sectors of config/sic_to_sector.csv; new ones appended, keys never change
   * dim_variant    meta.data_variants (#67), merged by variant_id; falls back to config/variants.yml if meta is empty
-  * dim_security   one version per (security, ticker): universe tickers + latest raw/securities snapshot (manual wins
-                   over sec; config seed if the lake has none) + ticker changes (FB -> META) and successor symbols
-                   (FRC -> FRCB); merged by (security_id, valid_from), keys never change. Attribute history
-                   (name / sector changes between snapshots) is #34.
+  * dim_security   SCD Type 2 (#34). One segment per (security, ticker): universe tickers + latest raw/securities
+                   snapshot (manual wins over sec; config seed if the lake has none) + ticker changes (FB -> META)
+                   and successor symbols (FRC -> FRCB). merge_dim_security() keeps the history:
+                     - a name or sector change on the segment open at --as-of closes its version (valid_to =
+                       as-of - 1, is_current = false) and opens a new one from as-of; segments that ended before
+                       as-of keep the attributes they were recorded with
+                     - cik / delisted_on are corrections: overwritten on every version of the security
+                     - security_id never changes, so price history stitches across a ticker change
+                   Keys never change; the same input on the same day changes nothing.
 
 Exit codes: 0 ok, 1 error (run logged as failed).
 """
@@ -192,31 +198,99 @@ def build_securities(universe, securities, changes, ranges):
     return df
 
 
-def load_dim_security(con, tickers_file, ranges):
+TRACKED = ["name", "sector_key"]   # SCD2: a change opens a new version
+CORRECTED = ["cik", "delisted_on"]  # SCD1: overwritten on every version of the security
+
+
+def _day(x):
+    """date or None from a date / Timestamp / NaT / None."""
+    return None if x is None or pd.isna(x) else pd.Timestamp(x).date()
+
+
+def _same(a, b):
+    a_null, b_null = a is None or pd.isna(a), b is None or pd.isna(b)
+    return (a_null and b_null) or (not a_null and not b_null and a == b)
+
+
+def merge_dim_security(con, segments, as_of):
+    """SCD2 merge of `segments` into dim_security; returns (versions opened, versions closed by a change).
+
+    segments: one row per (security_id, ticker) segment, columns security_id, ticker, cik, name, sector_key,
+              valid_from, valid_to, is_current, delisted_on (build_securities() with sector_key resolved).
+    For each segment, the existing versions with the same security_id and ticker:
+      none                      -> insert the segment as one version
+      latest one unchanged      -> stretch it to the segment end (a new ticker change can end it); the first version
+                                   starts at the segment start (a ticker change can split an existing segment)
+      name/sector changed and the segment is open at as_of (and its latest version started before as_of)
+                                -> close the latest version at as_of - 1, open a new one [as_of, segment end]
+      changed otherwise         -> overwrite in place: a same-day rerun or future-dated version is a correction,
+                                   a segment that ended before as_of keeps its recorded attributes
+    """
+    cur = con.execute("SELECT * FROM dim_security").df()
+    for c in ("valid_from", "valid_to", "delisted_on"):
+        cur[c] = cur[c].map(_day)
+    next_key = int(cur.security_key.max()) + 1 if len(cur) else 1
+    updates, inserts, closed = {}, [], 0
+
+    for seg in segments.to_dict("records"):
+        seg_from, seg_to = _day(seg["valid_from"]), _day(seg["valid_to"])
+        mine = cur[(cur.security_id == seg["security_id"]) & (cur.ticker == seg["ticker"])].sort_values("valid_from")
+        if mine.empty:
+            inserts.append({**seg, "valid_from": seg_from, "valid_to": seg_to})
+            continue
+        first, last = mine.iloc[0].to_dict(), mine.iloc[-1].to_dict()
+        if first["valid_from"] != seg_from:  # stored in `updates`; `row` below is this dict when first is last
+            updates.setdefault(first["security_key"], first)["valid_from"] = seg_from
+        changed = not all(_same(last[c], seg[c]) for c in TRACKED)
+        open_at = seg_from <= as_of <= seg_to
+        row = updates.setdefault(last["security_key"], last)
+        if changed and open_at and row["valid_from"] < as_of:
+            row.update(valid_to=as_of - dt.timedelta(days=1), is_current=False)
+            inserts.append({**seg, "valid_from": as_of, "valid_to": seg_to})
+            closed += 1
+        else:
+            if changed and row["valid_from"] >= as_of:
+                row.update({c: seg[c] for c in TRACKED})
+            row.update(valid_to=seg_to, is_current=bool(seg["is_current"]))
+
+    cols = ["security_id", "ticker", "cik", "name", "sector_key", "valid_from", "valid_to", "is_current", "delisted_on"]
+    if updates:
+        u = pd.DataFrame(list(updates.values()))[["security_key", "valid_from", "valid_to", "is_current"] + TRACKED]
+        con.register("u", u)
+        con.execute(f"""UPDATE dim_security SET {', '.join(f'{c} = u.{c}' for c in u.columns[1:])}
+                        FROM u WHERE dim_security.security_key = u.security_key""")
+        con.unregister("u")
+    if inserts:
+        i = pd.DataFrame(inserts)[cols]
+        i.insert(0, "security_key", range(next_key, next_key + len(i)))
+        con.register("i", i)
+        con.execute(f"INSERT INTO dim_security (security_key, {', '.join(cols)}) SELECT security_key, {', '.join(cols)} FROM i")
+        con.unregister("i")
+    fix = segments.drop_duplicates("security_id")[["security_id"] + CORRECTED]
+    con.register("f", fix)
+    con.execute(f"""UPDATE dim_security SET {', '.join(f'{c} = f.{c}' for c in CORRECTED)}
+                    FROM f WHERE dim_security.security_id = f.security_id""")
+    con.unregister("f")
+    return len(inserts), closed
+
+
+def load_dim_security(con, tickers_file, ranges, as_of=None):
     universe = pd.read_csv(tickers_file, dtype={"cik": "Int64", "sic": "Int32"})
     securities, origin = _manual_securities(con)
     df = build_securities(universe, securities, _ticker_changes(con), ranges)
-    con.register("n", df.drop(columns="universe_ticker"))
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE n_keyed AS
-        SELECT n.* EXCLUDE (sector_name), s.sector_key FROM n LEFT JOIN dim_sector s ON s.sector_name = n.sector_name""")
-    cols = ["ticker", "cik", "name", "sector_key", "valid_to", "is_current", "delisted_on"]
-    con.execute(f"""
-        UPDATE dim_security SET {', '.join(f'{c} = n.{c}' for c in cols)} FROM n_keyed n
-        WHERE dim_security.security_id = n.security_id AND dim_security.valid_from = n.valid_from""")
-    con.execute(f"""
-        INSERT INTO dim_security (security_key, security_id, valid_from, {', '.join(cols)})
-        SELECT (SELECT coalesce(max(security_key), 0) FROM dim_security)
-                   + row_number() OVER (ORDER BY security_id, valid_from),
-               security_id, valid_from, {', '.join(cols)}
-        FROM n_keyed n
-        WHERE NOT EXISTS (SELECT 1 FROM dim_security d
-                          WHERE d.security_id = n.security_id AND d.valid_from = n.valid_from)""")
-    con.unregister("n")
+    opened, closed = merge_dim_security(con, with_sector_keys(con, df), as_of or dt.date.today())
     no_sector = df[df.sector_name.isna()].ticker.tolist()
     if no_sector:
         print(f"  WARNING no sector for {no_sector}")
-    return len(df), df.security_id.nunique(), origin
+    return len(df), df.security_id.nunique(), opened, closed, origin
+
+
+def with_sector_keys(con, df):
+    """build_securities() output with sector_name replaced by dim_sector.sector_key."""
+    keys = dict(con.execute("SELECT sector_name, sector_key FROM dim_sector").fetchall())
+    out = df.drop(columns=["universe_ticker", "sector_name"]).copy()
+    out["sector_key"] = df.sector_name.map(keys).astype("Int64")
+    return out
 
 
 # ---------------------------------------------------------------- main
@@ -227,6 +301,8 @@ def main(argv=None):
     p.add_argument("--tickers-file", default=str(DEV_UNIVERSE))
     p.add_argument("--ddl-only", action="store_true", help="create tables only")
     p.add_argument("--run-id", help="Airflow run id <dag_id>.<task_id>.<ds>.<try>")
+    p.add_argument("--as-of", type=dt.date.fromisoformat, default=dt.date.today(),
+                   help="effective date of name / sector changes in dim_security (default today)")
     args = p.parse_args(argv)
 
     path = args.db or db_path()
@@ -247,12 +323,13 @@ def main(argv=None):
         n_date, date_from = load_dim_date(con)
         n_sector = load_dim_sector(con, ranges)
         n_var, var_from = load_dim_variant(con)
-        n_sec, n_ids, sec_from = load_dim_security(con, args.tickers_file, ranges)
+        n_sec, n_ids, opened, closed, sec_from = load_dim_security(con, args.tickers_file, ranges, args.as_of)
         con.execute("COMMIT")
         print(f"  dim_date     {n_date:>6} days      ({date_from})")
         print(f"  dim_sector   {n_sector:>6} sectors")
         print(f"  dim_variant  {n_var:>6} variants  ({var_from})")
-        print(f"  dim_security {n_sec:>6} versions  of {n_ids} securities ({sec_from})")
+        print(f"  dim_security {n_sec:>6} segments  of {n_ids} securities ({sec_from}); "
+              f"{opened} versions opened, {closed} closed by a name/sector change as of {args.as_of}")
         for t, n in con.execute("""SELECT table_name, estimated_size FROM duckdb_tables() WHERE NOT temporary ORDER BY 1""").fetchall():
             print(f"    {t:<22} {n:>8} rows")
         meta_log.log_run_end(run_id, rows_in=None, rows_out=n_date + n_sector + n_var + n_sec, rows_quarantined=0)

@@ -59,6 +59,15 @@ impact:
 summaries:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/refresh_summaries.py --bench
 
+# share the lake + DuckDB as one file in data/snapshots/ (processed data from 2022-01-01; see docs/dataset_sizes.md)
+#      make snapshot-export   |   make snapshot-restore FILE=data/snapshots/pairlake.tar ARGS=--force
+.PHONY: snapshot-export snapshot-restore
+snapshot-export:
+	$(COMPOSE) exec -T airflow-scheduler python warehouse/snapshot.py export --out /opt/airflow/data/snapshots/pairlake.tar $(ARGS)
+
+snapshot-restore:
+	$(COMPOSE) exec -T airflow-scheduler python warehouse/snapshot.py restore /opt/airflow/$(FILE) $(ARGS)
+
 # #9: mock pair results in /opt/warehouse/demo.duckdb, so the dashboard runs before #39-#43 land
 demo-data:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/mock_data.py
