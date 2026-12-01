@@ -3,10 +3,13 @@
 **Question.** When a company changes its ticker symbol, does a naive loader treat the old and the new symbol as two
 different stocks, and does that change which pairs the research accepts?
 
-**Short answer so far.** Yes, and PairLake now catches it: every run logs a `ticker_change` issue for each rename with
-old-symbol rows in its window. With ticker mapping on, the pipeline fixes it (one continuous history under the new
-symbol); with mapping off, it warns that the two histories stay apart. The pair-level before/after comparison is
-pending: it needs the pair jobs (#39–#43, PRs #97, #103, #104).
+**Short answer.** Yes. Without the mapping, Meta becomes two stocks with half a year of history each: all 111 of its
+pairs are rejected for short history (142 of the 250 days the formation window needs), 111 phantom `FB` pairs appear,
+and the research even pairs Meta with itself (`FB:META`). With the mapping, every Meta pair is judged on its full 2022
+history. PairLake logs the problem in both cases (`ticker_change`, warn without the mapping, fix with it) and links it
+to all 111 Meta pairs. At the current correlation gate (0.8) no Meta pair is traded in either version, so the book's
+P&L does not move; the damage is in *why* the pairs are rejected (a data artifact instead of a market reason), which a
+lower gate would turn into different trades (see [Impact](#impact-dev-universe-2022-formation-window)).
 
 ## Narrative
 
@@ -58,18 +61,68 @@ ORDER BY variant_id, date_from;
   apart
 - daily runs give the same output as one run over the whole window
 
-## Impact: pending the pair jobs
+## Impact (dev universe, 2022 formation window)
 
-To fill in once #39–#43 are merged and the two variants have pair results:
+**Setup** (run 2026-11-30 on the team snapshot `data-2026-11-29`): the 191 dev tickers, formation 2022-01-01 →
+2022-12-31, test 2023-01-01 → 2024-12-31, correlation gate 0.8, cointegration p < 0.05, same code and parameters in
+both variants. Meta's pre-rename rows were labelled `FB` in the one raw file that holds Meta's 2022 prices
+(`raw/prices/source=yfinance/dt=2026-10-20/part-20220101_20241231-001.parquet`, 109 rows, 2022-01-03 → 2022-06-08).
 
 | | Before (`yf_splitadj_survivors`, mapping off) | After (`yf_clean_survivors`, mapping on) |
-|---|---|---|
-| META pairs screened | TODO | TODO |
-| META pairs rejected for short history | TODO | TODO |
-| META pairs traded | TODO | TODO |
-| Average Sharpe of META pairs traded | TODO | TODO |
-| Pairs that flip (accepted ↔ rejected) | TODO | |
+|---|---:|---:|
+| Meta pairs screened | 111 (110 sector peers + `FB:META`) | 110 |
+| … rejected for short history | **111** (142 paired days, needs 250) | 1 (peer listed late in 2022) |
+| … rejected for correlation < 0.8 | 0 (never reached the gate) | 109 |
+| … passed correlation / traded | 0 / 0 | 0 / 0 |
+| Phantom `FB` pairs (Meta's first half-year as its own stock) | 111, all rejected for short history | 0 |
+| Pairs traded in the whole book · avg Sharpe | 17 · −0.04 | 17 · −0.04 |
 
-Evidence to attach: the `ticker_change` rows above for both variants, and the rows in `meta.dq_issue_impact` that link
-those issues to META's pairs (`make impact`), e.g. `GOOGL:META`. The dashboard shows the comparison under
-Impact analysis → Ticker change (preset `ticker` in `config/scenarios.yml`).
+Example, `GOOGL:META`: before, "only 141 paired returns of history (needs 250)"; after, correlation 0.68 below 0.80.
+Same verdict (rejected at the first gate), different reason: before, the data decides; after, the market does. With a
+correlation gate of 0.5 (the value in the curated contract's example) the same pair would pass correlation only with
+the mapping on.
+
+**Detection evidence** (`meta.dq_check_results`):
+
+| result_id | variant | severity | action | ticker | rows | window | effect |
+|---|---|---|---|---|---:|---|---|
+| 857 | `yf_splitadj_survivors` | major | warn | META | 109 | 2022-01-03 → 2022-06-08 | FB and META kept apart: META history starts 2022-06-09 |
+| 962 | `yf_clean_survivors` | major | fix | META | 109 | 2022-01-03 → 2022-06-08 | FB rows relabelled META: one continuous history |
+
+**Impact evidence** (`meta.dq_issue_impact`, `make impact`): the issue is linked to all **111** Meta pairs, stage
+`screening`. One is flagged `verdict_changed`: `FB:META`, which exists only without the mapping (Meta paired with
+itself). The 111 phantom `FB` pairs show up on the dashboard as decision changes with "no logged issue", because the
+issue is logged under the new symbol `META`.
+
+![Dashboard: Impact analysis → Ticker change](dashboard_ticker_change.png)
+
+Dashboard: Impact analysis → Ticker change (preset `ticker` in `config/scenarios.yml`).
+
+### Reproduce
+
+```bash
+X="docker compose -f infra/docker-compose.yml exec -T airflow-scheduler"
+# 1. relabel Meta's pre-rename rows (keep a copy of the original file first)
+$X python -m dq.inject old_symbol --ticker META --date 2022-06-09 --input <raw file> --output <injected copy>
+#    ...and put the injected copy in place of the raw file
+# 2. staging + warehouse for both variants
+for v in yf_splitadj_survivors yf_clean_survivors; do
+  $X spark-submit spark_jobs/clean_prices.py  --variant $v --start 2022-01-01 --end 2024-12-31
+  $X spark-submit spark_jobs/adjust_prices.py --variant $v --start 2022-01-01 --end 2024-12-31
+  $X python warehouse/load_prices.py          --variant $v --start 2022-01-01 --end 2024-12-31
+done
+# 3. pairs: the dev tickers' prices only (the pair job needs every priced ticker in --sector-csv), and FB in the
+#    sector list for the run without mapping (same sector as META)
+$X -e SPARK_MASTER='local[4]' spark-submit spark_jobs/pair_variants.py --variant <v> \
+   --formation-start 2022-01-01 --formation-end 2022-12-31 --test-start 2023-01-01 --test-end 2024-12-31 \
+   --sector-csv <universe_dev.csv + FB row> --prices-root <dev-ticker copy of processed/prices> --curated-root s3a://lake/curated
+# 4. warehouse + impact + dashboard
+make curated VARIANT=yf_splitadj_survivors && make curated VARIANT=yf_clean_survivors && make impact && make summaries
+```
+
+### Limits
+
+* One formation window and the dev universe only; the full 1,200-ticker run is still open (#39, #42).
+* At a 0.8 correlation gate the scenario changes the *reason* for rejecting Meta's pairs, not the traded book. Whether
+  the gate stays at 0.8 is a team decision (the curated contract's examples use 0.5).
+* The injection edits one raw file in the local lake; restore it from the copy (or from the snapshot) afterwards.
