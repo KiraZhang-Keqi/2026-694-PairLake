@@ -62,6 +62,7 @@ def raw_rows():
             add("GAP2", day, 20.0 + i / 10)                  # 2 missing days: stay missing
         add("SPLT", day, 50.0 + i / 10)                      # 2:1 on 06-07, served split-adjusted
         add("JUMP", day, {3: 45.0, 7: 90.0}.get(i, 30.0))    # +50 % on 06-06, +200 % on 06-12 (and back)
+        add("REAL", day, 10.0 if i < 4 else 16.0)            # +60 % on 06-07, reviewed as a real move
         add("DEAD", day, 5.0 + i / 10)                       # delisted 06-11
         add("OLDX" if day < RENAME else "NEWX", day, 40.0 + i / 10)  # symbol change OLDX -> NEWX on 06-10
     add("GAP1", DAYS[0], 99.0, at=AT - pd.Timedelta(days=1))  # superseded by the later ingestion
@@ -96,6 +97,8 @@ def build_lake(lake):
         pd.DataFrame([dict(old_ticker="FB", new_ticker="META", change_date=D(2022, 6, 9)),
                       dict(old_ticker="OLDX", new_ticker="NEWX", change_date=RENAME)]),
         pa.schema([("old_ticker", pa.string()), ("new_ticker", pa.string()), ("change_date", pa.date32())]))
+    (lake / "reviews.csv").write_text("ticker,trade_date,verdict,evidence\nREAL,2024-06-07,real_move,selftest\n"
+                                      "JUMP,2024-06-06,unconfirmed,selftest\n")
     put(lake, "processed/calendar",
         pd.DataFrame([dict(trade_date=d, is_trading_day=d in DAYS)
                       for d in (D(2024, 6, 1) + dt.timedelta(n) for n in range(30))]),
@@ -105,10 +108,11 @@ def build_lake(lake):
 @contextlib.contextmanager
 def patched(lake, rec):
     saved = [(m, n, getattr(m, n)) for m, n in (
-        (clean_prices, "LAKE"), (adjust_prices, "LAKE"), (runner, "LAKE"), (meta_log, "log_run_start"),
+        (adjust_prices, "REVIEWS_CSV"), (clean_prices, "LAKE"), (adjust_prices, "LAKE"), (runner, "LAKE"), (meta_log, "log_run_start"),
         (meta_log, "log_run_end"), (meta_log, "log_checks"), (meta_log, "log_check"))]
     for m in (clean_prices, adjust_prices, runner):
         m.LAKE = f"file://{lake}"
+    adjust_prices.REVIEWS_CSV = lake / "reviews.csv"
     meta_log.log_run_start, meta_log.log_run_end = rec.start, rec.end
     meta_log.log_checks, meta_log.log_check = rec.log_checks, rec.log_check
     try:
@@ -158,6 +162,17 @@ def full(lake):
     # one issue per flagged row, quarantined rows point to their own issue
     big = read(lake, f"processed/flags/big_moves/variant_id={VID}")
     issues = [c for c in rec.checks if c["check_name"] == "price_jump" and not c["passed"]]
+    confirmed = [c for c in issues if c["detail"].get("reason") == "confirmed_move"]
+    assert [(c["ticker"], c["date_from"], c["action"]) for c in confirmed] == [("REAL", D(2024, 6, 7), "warn")]
+    assert 0.59 < px.loc[("REAL", D(2024, 6, 7)), "ret_1d"] < 0.61
+    issues = [c for c in issues if c not in confirmed]
+    big = big[big.ticker != "REAL"]
+    # a quarantined jump does not reappear on the next real row: that return is null, and nothing else is > 40 %
+    assert not (px.drop(index=("REAL", D(2024, 6, 7))).ret_1d.abs() > 0.4).any(), px[px.ret_1d.abs() > 0.4]
+    jump_rows = px.loc["JUMP"]
+    real_jump_rows = jump_rows[~jump_rows.is_filled]
+    firsts = [real_jump_rows.index[real_jump_rows.index > c["date_from"]].min() for c in issues if c["ticker"] == "JUMP"]
+    assert all(real_jump_rows.loc[d, "ret_1d"] != real_jump_rows.loc[d, "ret_1d"] for d in firsts if d == d), firsts
     assert sorted((c["ticker"], c["date_from"]) for c in issues) == sorted(zip(big.ticker, big.trade_date)), issues
     assert len(issues) >= 2 and all(c["date_from"] == c["date_to"] for c in issues)
     qj = read(lake, f"quarantine/staging/variant_id={VID}/check=price_jump")

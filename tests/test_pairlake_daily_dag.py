@@ -1,4 +1,3 @@
-import ast
 import sys
 import types
 import unittest
@@ -12,20 +11,21 @@ class _DummyOperator:
     def __init__(self, task_id, **kwargs):
         self.task_id = task_id
         self.kwargs = kwargs
+        self.upstream_task_ids = set()
+        self.downstream_task_ids = set()
 
     def __rshift__(self, other):
-        if hasattr(self, "_dag_test_downstream"):
-            self._dag_test_downstream.append(other)
-        else:
-            self._dag_test_downstream = [other]
+        targets = other if isinstance(other, list) else [other]
+        for target in targets:
+            self.downstream_task_ids.add(target.task_id)
+            target.upstream_task_ids.add(self.task_id)
         return other
 
     def __rrshift__(self, other):
-        if isinstance(other, list):
-            for operator in other:
-                operator._dag_test_downstream = [self]
-        else:
-            other._dag_test_downstream = [self]
+        sources = other if isinstance(other, list) else [other]
+        for source in sources:
+            source.downstream_task_ids.add(self.task_id)
+            self.upstream_task_ids.add(source.task_id)
         return self
 
 
@@ -47,9 +47,24 @@ def load_dag_module():
     operators = types.ModuleType("airflow.operators")
     bash = types.ModuleType("airflow.operators.bash")
     bash.BashOperator = _DummyOperator
+    empty = types.ModuleType("airflow.operators.empty")
+    empty.EmptyOperator = _DummyOperator
+    python = types.ModuleType("airflow.operators.python")
+    python.BranchPythonOperator = _DummyOperator
+    python.PythonOperator = _DummyOperator
+    utils = types.ModuleType("airflow.utils")
+    trigger_rule = types.ModuleType("airflow.utils.trigger_rule")
+    trigger_rule.TriggerRule = types.SimpleNamespace(NONE_FAILED_MIN_ONE_SUCCESS="none_failed_min_one_success")
     sys.modules["airflow"] = airflow
     sys.modules["airflow.operators"] = operators
     sys.modules["airflow.operators.bash"] = bash
+    sys.modules["airflow.operators.empty"] = empty
+    sys.modules["airflow.operators.python"] = python
+    sys.modules["airflow.utils"] = utils
+    sys.modules["airflow.utils.trigger_rule"] = trigger_rule
+    dags_dir = str(ROOT / "dags")
+    if dags_dir not in sys.path:
+        sys.path.insert(0, dags_dir)
 
     import importlib.util
 
@@ -74,20 +89,11 @@ class PairLakeDailyDagTests(unittest.TestCase):
         self.assertEqual(args["retry_delay"].total_seconds(), 300)
 
     def test_task_ids_and_dependency_chain_exist(self):
-        source = (ROOT / "dags" / "pairlake_daily.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        task_keyword_sets = [
-            node.keywords
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "BashOperator"
-        ]
-        task_id_strings = set()
-        for keyword_set in task_keyword_sets:
-            for keyword in keyword_set:
-                if keyword.arg == "task_id" and isinstance(keyword.value, ast.Constant):
-                    task_id_strings.add(keyword.value.value)
+        tasks = {
+            value.task_id: value
+            for value in vars(self.module).values()
+            if isinstance(value, _DummyOperator)
+        }
 
         self.assertTrue({
             "register_variants",
@@ -102,12 +108,46 @@ class PairLakeDailyDagTests(unittest.TestCase):
             "init_warehouse",
             "load_duckdb",
             "update_metadata",
-        }.issubset(task_id_strings))
+            "weekly_screening_branch",
+            "select_weekly_window",
+            "skip_weekly_screening",
+            "spark_pair_screening",
+            "record_weekly_formation",
+            "resolve_formation_window",
+            "daily_analysis_branch",
+            "skip_daily_signals_backtest",
+            "spark_signals_backtest",
+            "finalize_pair_funnel",
+            "load_curated",
+            "dq_impact",
+            "quality_checks_curated",
+        }.issubset(tasks))
+
+        self.assertIn("update_metadata", tasks["weekly_screening_branch"].upstream_task_ids)
+        self.assertIn("select_weekly_window", tasks["spark_pair_screening"].upstream_task_ids)
+        self.assertIn("spark_pair_screening", tasks["record_weekly_formation"].upstream_task_ids)
+        self.assertEqual(
+            tasks["resolve_formation_window"].upstream_task_ids,
+            {"record_weekly_formation", "skip_weekly_screening"},
+        )
+        self.assertIn("resolve_formation_window", tasks["daily_analysis_branch"].upstream_task_ids)
+        self.assertIn("daily_analysis_branch", tasks["spark_signals_backtest"].upstream_task_ids)
+        self.assertIn("spark_signals_backtest", tasks["finalize_pair_funnel"].upstream_task_ids)
+        self.assertEqual(
+            tasks["load_curated"].upstream_task_ids,
+            {"finalize_pair_funnel", "skip_daily_signals_backtest"},
+        )
+        self.assertIn("load_curated", tasks["dq_impact"].upstream_task_ids)
+        self.assertIn("dq_impact", tasks["quality_checks_curated"].upstream_task_ids)
+
+        self.assertIn("register_variants", tasks["extract_securities"].upstream_task_ids)
+        self.assertIn("register_variants", tasks["extract_corporate_actions"].upstream_task_ids)
+        self.assertEqual(
+            tasks["extract"].upstream_task_ids,
+            {"extract_securities", "extract_corporate_actions"},
+        )
 
         chain = [
-            "register_variants",
-            "extract_securities",
-            "extract_corporate_actions",
             "extract",
             "validate_schema",
             "quality_checks_raw",
@@ -118,21 +158,8 @@ class PairLakeDailyDagTests(unittest.TestCase):
             "load_duckdb",
             "update_metadata",
         ]
-        text = (ROOT / "dags" / "pairlake_daily.py").read_text(encoding="utf-8")
-        self.assertIn(
-            "register_variants\n"
-            "        >> [extract_securities, extract_corporate_actions]\n"
-            "        >> extract\n"
-            "        >> validate_schema\n"
-            "        >> quality_checks_raw\n"
-            "        >> build_trading_calendar\n"
-            "        >> spark_clean_adjust\n"
-            "        >> quality_checks_staging\n"
-            "        >> init_warehouse\n"
-            "        >> load_duckdb\n"
-            "        >> update_metadata",
-            text,
-        )
+        for upstream, downstream in zip(chain, chain[1:]):
+            self.assertIn(upstream, tasks[downstream].upstream_task_ids)
 
     def test_failure_callback_status_routing(self):
         self.assertEqual(self.module._failure_status({"exception": RuntimeError("exit code 2")}), "blocked")
@@ -143,6 +170,30 @@ class PairLakeDailyDagTests(unittest.TestCase):
         self.assertIn('"variant": "yf_raw_survivors"', source)
         self.assertIn("--date {{ ds }}", source)
         self.assertIn("--variant {{ params.variant }}", source)
+        tasks = {
+            value.task_id: value
+            for value in vars(self.module).values()
+            if isinstance(value, _DummyOperator)
+        }
+        self.assertIn("--start {{ macros.ds_add(ds, -7) }} --end {{ ds }}",
+                      tasks["load_duckdb"].kwargs["bash_command"])
+
+    def test_weekly_screening_and_daily_analysis_commands_use_separate_windows(self):
+        tasks = {
+            value.task_id: value
+            for value in vars(self.module).values()
+            if isinstance(value, _DummyOperator)
+        }
+        screening = tasks["spark_pair_screening"].kwargs["bash_command"]
+        daily = tasks["spark_signals_backtest"].kwargs["bash_command"]
+        self.assertIn("pair_candidates.py", screening)
+        self.assertIn("pair_cointegration.py", screening)
+        self.assertIn("task_ids='select_weekly_window'", screening)
+        self.assertIn("task_ids='resolve_formation_window'", daily)
+        self.assertIn("--test-start {{ ds }} --test-end {{ ds }}", daily)
+        finalizer = tasks["finalize_pair_funnel"].kwargs["bash_command"]
+        self.assertIn("finalize_pair_funnel.py", finalizer)
+        self.assertIn("--test-start {{ ds }} --test-end {{ ds }}", finalizer)
 
     def test_retry_callback_waits_for_final_attempt(self):
         class Task:

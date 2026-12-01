@@ -1,6 +1,7 @@
 """#27 (#37, #63): build config/universe_milestone.csv and config/universe_full.csv.
 
-    python -m ingestion.universe                     # needs SEC_USER_AGENT (infra/.env) and network
+    python -m ingestion.universe                     # SEC_USER_AGENT (infra/.env), or SEC's files saved with a
+                                                     # browser (see ingestion/securities.py); needs network
     python -m ingestion.universe --milestone-size 1500 --out-dir /tmp/universes
 
 full       every NYSE + Nasdaq common stock on today's SEC list (one ticker per CIK, has a SIC code)
@@ -11,22 +12,22 @@ Both contain every row of config/universe_dev.csv, so dev results stay a subset.
 Columns: those of universe_dev.csv + `index_exit` (last day in the S&P 500, only role = sp500_former).
 index_exit is NOT a delist date (most leavers keep trading); delist dates stay in config/securities_manual.csv.
 
-Every filter step prints how many rows it removed. SIC lookups are cached in data/sec/sic_cache.json, so an
-interrupted run resumes; nothing is written unless every lookup succeeded.
+Every filter step prints how many rows it removed. SIC codes come from data/sec/submissions.zip if it is there.
+Otherwise they are looked up at SEC and cached in data/sec/sic_cache.json, so an interrupted run resumes. Nothing is
+written unless every lookup succeeded.
 
-Exit codes: 0 ok, 1 error (SEC_USER_AGENT missing, lookups failed).
+Exit codes: 0 ok, 1 error (no SEC access, lookups failed).
 """
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
 import pandas as pd
-import requests
 
 from ingestion.common import DEV_UNIVERSE, ROOT, log, with_retry
-from ingestion.securities import CHANGES_CSV, MANUAL_CSV, SEC_SUBMISSIONS, SEC_TICKERS, SECTORS_CSV, _sec_get, sector_of
+from ingestion.securities import (CHANGES_CSV, MANUAL_CSV, SECTORS_CSV, Submissions, sec_available, sec_session,
+                                  sec_ticker_list, sector_of)
 
 SP500_URL = "https://raw.githubusercontent.com/fja05680/sp500/master/sp500_ticker_start_end.csv"
 SIC_CACHE = ROOT / "data" / "sec" / "sic_cache.json"
@@ -55,6 +56,22 @@ def common_stocks(sec):
 
 def lookup_sics(ciks, session, cache_path=SIC_CACHE):
     """{cik: sic or None} from SEC submissions, cached on disk. Raises if any lookup failed."""
+    submissions = Submissions(session)
+    if submissions.zip:  # local and complete: neither read nor written to the cache, which may be older
+        sics, failed = {}, []
+        for cik in ciks:
+            try:
+                sub = submissions.get(cik)
+                sics[cik] = int(sub["sic"]) if sub.get("sic") else None
+            except Exception as e:
+                log.error("SIC lookup CIK %s failed: %s", cik, e)
+                failed.append(cik)
+                if len(failed) >= 20:
+                    break  # an outdated file: do not fall back to thousands of SEC requests
+        if failed:
+            raise RuntimeError(f"{len(failed)} CIKs without a record (first: {failed[:5]}); "
+                               "download a current submissions.zip")
+        return sics
     cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
     todo, failed = [c for c in ciks if str(c) not in cache], []
     log.info("SIC: %d cached, %d to look up (~%.0f min)", len(ciks) - len(todo), len(todo), len(todo) * 0.2 / 60)
@@ -68,7 +85,7 @@ def lookup_sics(ciks, session, cache_path=SIC_CACHE):
     try:
         for i, cik in enumerate(todo, 1):
             try:
-                sub = with_retry(_sec_get, SEC_SUBMISSIONS.format(cik=int(cik)), session, what=f"SEC CIK {cik}")
+                sub = submissions.get(cik)
                 cache[str(cik)] = int(sub["sic"]) if sub.get("sic") else None
             except Exception as e:
                 log.error("SIC lookup CIK %s failed: %s", cik, e)
@@ -126,19 +143,13 @@ def main(argv=None):
     p.add_argument("--out-dir", type=Path, default=ROOT / "config")
     args = p.parse_args(argv)
 
-    if not os.getenv("SEC_USER_AGENT"):
-        log.error("SEC_USER_AGENT is not set in infra/.env (SEC answers 403 without a contact)")
+    if not sec_available():
+        log.error("SEC_USER_AGENT is not set in infra/.env (SEC answers 403 without a contact) and the SEC files are "
+                  "not downloaded (ingestion/securities.py)")
         return 1
-    session = requests.Session()
-    session.headers["User-Agent"] = os.environ["SEC_USER_AGENT"]
+    session = sec_session()
     try:
-        local_tickers = ROOT / "config" / "company_tickers_exchange.json"
-        if local_tickers.exists():  # SEC rate-limits shared IPs; a browser-saved copy is accepted
-            log.info("SEC ticker list from %s", local_tickers)
-            raw = json.loads(local_tickers.read_text())
-        else:
-            raw = with_retry(_sec_get, SEC_TICKERS, session, what="SEC company_tickers_exchange")
-        sec = pd.DataFrame(raw["data"], columns=raw["fields"])
+        sec = sec_ticker_list(session)
         sec["ticker"] = sec.ticker.str.upper()
         sics = lookup_sics(common_stocks(sec)[0].cik.tolist(), session)
         sp500 = with_retry(pd.read_csv, args.pit_file, what="S&P 500 membership list")

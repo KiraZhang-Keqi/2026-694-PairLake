@@ -15,8 +15,11 @@
 2. **Every pair gets a funnel row**, also the rejected ones, with the stage reached and why it stopped.
    Without this the verdict changes between variants are invisible (prototype: 5 of 37 pairs changed stage
    between raw and split-adjusted data).
-3. Paths are `curated/<table>/variant_id=<id>/`. A run **overwrites its variant's partition** for the
-   window it computed (delete-then-insert in the warehouse by `variant_id` + window, #44).
+3. Paths are `curated/<table>/variant_id=<id>/window=<start>_<end>[__<output-set>]/`. A run overwrites only
+   that window/output-set directory. Formation outputs use the formation window; signals and backtests use
+   the test window. Optional output-set suffixes keep a single parameter set separate from a full parameter
+   grid. The warehouse loader replaces the corresponding variant/window grain, including clearing a window
+   when its Parquet output is empty (#44). Different windows and variants are preserved.
 4. Prices used everywhere below = staging `adj_close` of the variant.
 
 ## Keys and conventions

@@ -1,0 +1,37 @@
+dataset,fact_rows,dim_rows,strategy,run,seconds,operator,stages,tasks,shuffle_write_bytes,shuffle_write_records,shuffle_read_bytes,spill_disk_bytes
+staging,5855152,1200,shuffle,0,38.2169,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,broadcast,0,20.505,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,auto,0,12.3369,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,broadcast,1,16.4473,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,auto,1,9.1053,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,shuffle,1,34.1775,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,auto,2,21.8861,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,shuffle,2,35.762,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,broadcast,2,23.1006,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,shuffle,3,36.6751,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,broadcast,3,23.6991,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,auto,3,17.0301,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,broadcast,4,21.5437,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,auto,4,10.031,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,shuffle,4,37.5001,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,auto,5,19.3589,BroadcastHashJoin,2,206,0,0,0,0
+staging,5855152,1200,shuffle,5,36.4356,SortMergeJoin,3,215,346865236,5856352,346865236,0
+staging,5855152,1200,broadcast,5,21.8721,BroadcastHashJoin,2,206,0,0,0,0
+scaled x2,11710304,2400,shuffle,0,60.1431,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,broadcast,0,14.2683,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,auto,0,10.1042,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,broadcast,1,6.8164,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,auto,1,6.728,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,shuffle,1,41.5277,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,auto,2,9.9068,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,shuffle,2,50.5573,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,broadcast,2,15.1184,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,shuffle,3,39.8586,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,broadcast,3,13.5657,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,auto,3,9.7307,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,broadcast,4,10.6653,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,auto,4,11.3702,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,shuffle,4,48.9765,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,auto,5,14.1859,BroadcastHashJoin,2,9,0,0,0,0
+scaled x2,11710304,2400,shuffle,5,48.9019,SortMergeJoin,3,22,774360045,11712704,774360045,386260320
+scaled x2,11710304,2400,broadcast,5,11.7275,BroadcastHashJoin,2,9,0,0,0,0

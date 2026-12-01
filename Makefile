@@ -31,6 +31,12 @@ check:
 smoke:
 	$(COMPOSE) exec airflow-scheduler spark-submit /opt/airflow/scripts/spark_s3a_smoke.py
 
+# #50: partition pruning + sort-based row-group skipping (DuckDB) -> experiments/partitioning/results/
+#      make bench-partitioning ARGS="--copies 10 --runs 3"
+.PHONY: bench-partitioning
+bench-partitioning:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/partitioning/bench.py $(ARGS)
+
 # #24: create/upgrade the meta schema (idempotent; init.sql only runs on an empty volume)
 #      and register every contract dataset in meta.dataset_registry
 meta:
@@ -53,6 +59,15 @@ impact:
 summaries:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/refresh_summaries.py --bench
 
+# share the lake + DuckDB as one file in data/snapshots/ (processed data from 2022-01-01; see docs/dataset_sizes.md)
+#      make snapshot-export   |   make snapshot-restore FILE=data/snapshots/pairlake.tar ARGS=--force
+.PHONY: snapshot-export snapshot-restore
+snapshot-export:
+	$(COMPOSE) exec -T airflow-scheduler python warehouse/snapshot.py export --out /opt/airflow/data/snapshots/pairlake.tar $(ARGS)
+
+snapshot-restore:
+	$(COMPOSE) exec -T airflow-scheduler python warehouse/snapshot.py restore /opt/airflow/$(FILE) $(ARGS)
+
 # #9: mock pair results in /opt/warehouse/demo.duckdb, so the dashboard runs before #39-#43 land
 demo-data:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/mock_data.py
@@ -65,6 +80,12 @@ dashboard:
 bench-row-col:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/row_vs_column/bench.py $(ARGS)
 
+# #56: broadcast vs. shuffle join of processed/prices with dim_security -> experiments/joins/results/
+#      needs `make warehouse`;  make bench-joins ARGS="--scale 2 --runs 3"
+.PHONY: bench-joins
+bench-joins:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/joins/bench.py $(ARGS)
+
 # #36: rerun and backfill count evidence
 idempotency-june:
 	$(COMPOSE) exec -T airflow-scheduler python experiments/idempotency/count_rows.py --date 2024-06-10 --label rerun --output experiments/idempotency/counts.csv
@@ -76,3 +97,9 @@ idempotency-backfill:
 # #38: focused fault-injection unit tests
 failure-tests:
 	python -m unittest tests.test_failure_handling tests.test_idempotency_counts -v
+
+# #52: data skew in pair generation (size-aware partitions, salting) -> experiments/skew/results/
+#      make bench-skew ARGS="--start 2021-01-01 --end 2021-12-31 --runs 1"
+.PHONY: bench-skew
+bench-skew:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/skew/bench.py $(ARGS)
