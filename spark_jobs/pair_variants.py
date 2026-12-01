@@ -43,6 +43,16 @@ def validate_windows(formation_start, formation_end, test_start, test_end):
         raise ValueError("need formation_start <= formation_end < test_start <= test_end")
 
 
+def _materialize(df):
+    """Compute df once and cut its lineage.
+
+    Every stage validates its inputs with small Spark actions (`limit(1).count()`). Without this, each of those
+    actions recomputes all earlier stages, including the per-pair statsmodels fits; on the 191-ticker dev universe
+    one variant ran ~900 Spark jobs and was killed at 5 GB. A local checkpoint keeps the rows (memory and disk).
+    """
+    return df.localCheckpoint(eager=True)
+
+
 def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
                 formation_end, test_start, test_end, corr_threshold=0.8,
                 min_observations=250, coint_threshold=0.05):
@@ -60,11 +70,15 @@ def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
 
     validate_windows(formation_start, formation_end, test_start, test_end)
     spark = prices.sparkSession
+    prices = _materialize(prices)
+    sectors = _materialize(sectors)
     funnel, candidates = screen_pairs(
         prices, sectors, variant_id=variant_id, run_id=run_id,
         formation_start=formation_start, formation_end=formation_end,
         corr_threshold=corr_threshold, min_observations=min_observations,
         coint_threshold=coint_threshold)
+    funnel = _materialize(funnel)
+    candidates = _materialize(candidates)
     if candidates.limit(1).count():
         updated, stats = run_cointegration(prices, funnel, candidates,
                                            variant_id=variant_id,
@@ -72,17 +86,21 @@ def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
     else:
         updated = (funnel.withColumn("coint_pvalue", F.lit(None).cast("double")))
         stats = spark.createDataFrame([], RESULT_SCHEMA)
+    stats = _materialize(stats)
+    updated = _materialize(updated)
     if stats.limit(1).count():
         signals = run_signals(prices, stats, variant_id=variant_id,
                               test_start=test_start, test_end=test_end,
                               params=PARAM_GRID)
+        signals = _materialize(signals)
         backtests = run_backtest(signals, stats, variant_id=variant_id,
                                  test_start=test_start, test_end=test_end,
                                  params=PARAM_GRID)
     else:
         signals = spark.createDataFrame([], SIGNALS_SCHEMA)
         backtests = spark.createDataFrame([], BACKTEST_SCHEMA)
-    final = finalize_funnel(updated, signals, backtests)
+    backtests = _materialize(backtests)
+    final = _materialize(finalize_funnel(updated, signals, backtests))
     return final, stats, signals, backtests
 
 
