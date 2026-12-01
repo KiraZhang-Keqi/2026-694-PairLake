@@ -101,8 +101,20 @@ def overview(source: str | None = None):
                    FROM summary_scenarios s LEFT JOIN summary_issue_impact i
                      ON i.variant_id = s.before_variant AND i.baseline_variant_id = s.after_variant
                    GROUP BY s.scenario_id""")
+    # Single-variant results are valid independently of impact comparisons.
+    # summary_variant_compare uses the documented default backtest parameter set.
+    standalone = None
+    if int(pairs.variants[0]) == 1:
+        cmp = compare(s)
+        if not cmp.empty:
+            standalone = {
+                "variant_id": str(cmp.variant_id.iloc[0]),
+                **_stats(cmp),
+            }
+
     return {"variants": int(pairs.variants[0]), "pairs": int(pairs.pairs[0]), "issues": int(issues.n[0]),
             "critical": int(issues.crit[0]), "flipped": int(flipped.n[0] or 0),
+            "standalone": standalone,
             "scenarios": {r.scenario_id: {"affected": int(r.affected), "flipped": int(r.flipped)}
                           for r in cards.itertuples()}}
 
