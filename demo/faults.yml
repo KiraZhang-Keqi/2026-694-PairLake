@@ -1,0 +1,4 @@
+faults:
+  - scenario: price_x100
+    ticker: AVGO
+    trade_date: 2023-09-14
