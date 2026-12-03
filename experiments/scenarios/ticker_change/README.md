@@ -78,9 +78,9 @@ both variants. Meta's pre-rename rows were labelled `FB` in the one raw file tha
 | Pairs traded in the whole book · avg Sharpe | 17 · −0.04 | 17 · −0.04 |
 
 Example, `GOOGL:META`: before, "only 141 paired returns of history (needs 250)"; after, correlation 0.68 below 0.80.
-Same verdict (rejected at the first gate), different reason: before, the data decides; after, the market does. With a
-correlation gate of 0.5 (the value in the curated contract's example) the same pair would pass correlation only with
-the mapping on.
+Same verdict (rejected at the first gate), different reason: before, the data decides; after, the market does. With any
+correlation gate below 0.68 the same pair would pass correlation only with the mapping on; at the agreed 0.8 (and at 0.7)
+it is rejected either way.
 
 **Detection evidence** (`meta.dq_check_results`):
 
@@ -123,6 +123,6 @@ make curated VARIANT=yf_splitadj_survivors && make curated VARIANT=yf_clean_surv
 ### Limits
 
 * One formation window and the dev universe only; the full 1,200-ticker run is still open (#39, #42).
-* At a 0.8 correlation gate the scenario changes the *reason* for rejecting Meta's pairs, not the traded book. Whether
-  the gate stays at 0.8 is a team decision (the curated contract's examples use 0.5).
+* At a 0.8 correlation gate the scenario changes the *reason* for rejecting Meta's pairs, not the traded book. The gate
+  is 0.8 (#39, the curated contract and the job default); whether to lower it is an open team decision.
 * The injection edits one raw file in the local lake; restore it from the copy (or from the snapshot) afterwards.
