@@ -8,7 +8,8 @@ Writes three snapshots under dt=<ingestion date> (docs/contracts/raw.md):
   * raw/securities/source=sec/       SEC company_tickers_exchange.json + SIC from data.sec.gov submissions
                                      (SIC looked up for the --tickers-file universe, or every ticker with --all-sic).
                                      Reads SEC's own files if they were downloaded (see below), else asks SEC
-                                     (SEC_USER_AGENT in infra/.env); skipped with a warning if neither is there.
+                                     (SEC_USER_AGENT in infra/.env); skipped with a warning if neither is there,
+                                     or if SEC answers 403 (the previous SEC snapshot stays the latest).
 
 SEC files saved with a browser, for networks where SEC answers scripts with 403:
   config/company_tickers_exchange.json   https://www.sec.gov/files/company_tickers_exchange.json
@@ -219,10 +220,19 @@ def main(argv=None):
             log.warning("SEC part skipped (%s)", "--skip-sec" if args.skip_sec else
                         "SEC_USER_AGENT not set in infra/.env and no downloaded SEC files")
         else:
-            sec = load_sec(ingested_at, None if args.all_sic else set(universe))
-            write_parquet(sec, f"raw/securities/source=sec/dt={day}/part-0.parquet", SCHEMA, fs)
-            frames.append(sec)
-            rows_out += len(sec)
+            try:
+                sec = load_sec(ingested_at, None if args.all_sic else set(universe))
+            except requests.HTTPError as e:
+                if e.response is None or e.response.status_code != 403:
+                    raise
+                # SEC blocks some networks' scripts; the last SEC snapshot in the lake stays the latest one
+                log.warning("SEC part skipped: SEC answered 403 (%s). Download its two files with a browser "
+                            "(see the module docstring) to refresh it.", e.response.url)
+                sec = None
+            if sec is not None:
+                write_parquet(sec, f"raw/securities/source=sec/dt={day}/part-0.parquet", SCHEMA, fs)
+                frames.append(sec)
+                rows_out += len(sec)
 
         resolved = resolve(universe, pd.concat(frames, ignore_index=True))
         ranges = pd.read_csv(SECTORS_CSV)
