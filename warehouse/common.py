@@ -32,6 +32,22 @@ def connect(path=None, s3=True):
 
 def apply_ddl(con):
     con.execute(DDL.read_text())
+    drop_fact_price_pk(con)
+
+
+def drop_fact_price_pk(con):
+    """Files created before 2026-11-29 have a PRIMARY KEY on fact_daily_price; DuckDB cannot drop a constraint, so the
+    table is rebuilt (rows sorted by the key). The file only shrinks after a compacting copy (snapshot export)."""
+    has_pk = con.execute("""SELECT count(*) FROM duckdb_constraints()
+                            WHERE table_name = 'fact_daily_price' AND constraint_type = 'PRIMARY KEY'""").fetchone()[0]
+    if not has_pk:
+        return False
+    con.execute("ALTER TABLE fact_daily_price RENAME TO fact_daily_price__pk")
+    con.execute(DDL.read_text())
+    con.execute("""INSERT INTO fact_daily_price SELECT * FROM fact_daily_price__pk
+                   ORDER BY variant_key, security_key, date_key""")
+    con.execute("DROP TABLE fact_daily_price__pk")
+    return True
 
 
 def lake_files(con, pattern):
