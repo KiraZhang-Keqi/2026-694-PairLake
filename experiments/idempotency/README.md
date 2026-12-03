@@ -110,4 +110,17 @@ May 27 warehouse evidence row.
   - staging: `(ticker, trade_date)`
   - warehouse: `(variant_key, security_key, date_key)`
 
+An absent object partition is counted as zero. Object-store connection,
+permission, and Parquet read errors fail the count command instead of being
+reported as empty data.
+
 The appended CSV is the evidence source for rerun and backfill comparisons.
+
+## Isolated warehouse-only rerun
+
+On 2026-12-02, the `load_duckdb` Airflow task was run twice for
+`2024-06-10` against a copy of the release snapshot. Both runs loaded
+6,906 staging rows for `2024-06-03` through `2024-06-10`; the warehouse
+contained 6,906 distinct keys and no duplicates after each run.
+This tests the loader only, not the two complete DAG runs or the May
+backfill required above.

@@ -3,7 +3,7 @@
 Example (Spark configured for MinIO):
   python -m spark_jobs.pair_candidates --variant yf_clean_survivors \
       --formation-start 2019-01-02 --formation-end 2022-12-30 \
-      --sector-csv config/universe_dev.csv --corr-threshold 0.8
+      --sector-csv config/universe_milestone.csv --corr-threshold 0.8
 
 The upstream staging prices job (#30) must have produced prices for the variant.
 No source rows are altered or silently removed; every same-sector candidate
@@ -92,10 +92,12 @@ def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
                         "ticker", "inner"))
     if securities.filter(F.col("sector").isNull()).limit(1).count():
         raise ValueError("null sector in security master")
-    missing = (prices.select("ticker").distinct()
-               .join(securities.select("ticker"), "ticker", "left_anti").limit(1).count())
+    missing = (priced_tickers.join(securities.select("ticker"), "ticker", "left_anti")
+               .orderBy("ticker").limit(21).collect())
     if missing:
-        raise ValueError("some priced tickers lack sector mappings")
+        tickers = ", ".join(str(row.ticker) for row in missing[:20])
+        suffix = ", ..." if len(missing) > 20 else ""
+        raise ValueError(f"some priced tickers lack sector mappings: {tickers}{suffix}")
 
     a = securities.alias("a")
     b = securities.alias("b")
@@ -209,7 +211,7 @@ def main(argv=None):
     parser.add_argument("--formation-end", required=True)
     parser.add_argument("--corr-threshold", type=float, default=0.8)
     parser.add_argument("--min-observations", type=int, default=250)
-    parser.add_argument("--sector-csv", default="config/universe_dev.csv")
+    parser.add_argument("--sector-csv", default="config/universe_milestone.csv")
     parser.add_argument("--prices-root", default="s3a://lake/processed/prices")
     parser.add_argument("--curated-root", default="s3a://lake/curated")
     args = parser.parse_args(argv)

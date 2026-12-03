@@ -31,6 +31,7 @@ Checks (meta.dq_check_results, dataset wh.fact_<table>), all critical/block -> e
 Exit codes: 0 ok, 1 error (run failed), 2 a check blocked (run blocked).
 """
 import argparse
+import datetime as dt
 import os
 import re
 import sys
@@ -62,14 +63,22 @@ class Blocked(Exception):
     pass
 
 
-def files_for(con, table, variant_id, source_dir=None):
+def files_for(con, table, variant_id, source_dir=None, window=None):
     if source_dir:
         d = Path(source_dir) / table / f"variant_id={variant_id}"
         if not d.is_dir():
             return []
+        if window is not None:
+            start, end, suffix = window
+            label = f"{start}_{end}" + (f"__{suffix}" if suffix else "")
+            return sorted(str(p) for p in d.glob(f"window={label}/*.parquet"))
         windowed = sorted(str(p) for p in d.glob("window=*/*.parquet"))
         return windowed or sorted(str(p) for p in d.glob("*.parquet"))
     base = f"{LAKE}/curated/{table}/variant_id={variant_id}"
+    if window is not None:
+        start, end, suffix = window
+        label = f"{start}_{end}" + (f"__{suffix}" if suffix else "")
+        return sorted(set(lake_files(con, f"{base}/window={label}/*.parquet")))
     windowed = lake_files(con, f"{base}/window=*/*.parquet")
     return sorted(set(windowed or lake_files(con, f"{base}/*.parquet")))
 
@@ -231,19 +240,146 @@ def log_checks(meta_log, run_id, variant_id, table, rows_checked, results):
     meta_log.log_checks(rows)
 
 
-def run(con, meta_log, run_id, variant_id, tables, source_dir=None):
+def prepare_daily_state(con, variant_key, variant_id, scope):
+    start, end, suffix = scope
+    start, end = dt.date.fromisoformat(str(start)), dt.date.fromisoformat(str(end))
+    if suffix != "grid" or start > end:
+        raise Blocked("daily position state requires a scoped grid window")
+    columns = {row[0] for row in con.execute("DESCRIBE raw_signals").fetchall()}
+    required = {"model_formation_start", "model_formation_end", "model_hedge_ratio"}
+    if not required.issubset(columns):
+        raise Blocked("daily signals lack formation and hedge-ratio state")
+    if "variant_id" in columns:
+        wrong_variant = con.execute(
+            "SELECT count(*) FROM raw_signals WHERE variant_id IS NULL OR variant_id <> ?",
+            [variant_id],
+        ).fetchone()[0]
+        if wrong_variant:
+            raise Blocked("daily signals contain a different variant")
+    start, end = str(start), str(end)
+    trading = con.execute(
+        "SELECT count(*) FROM dim_date WHERE is_trading_day AND date IN (?, ?)",
+        [start, end],
+    ).fetchone()[0]
+    if trading != (1 if start == end else 2):
+        raise Blocked("daily state window must start and end on known trading dates")
+    invalid = con.execute("""
+        SELECT count(*) FROM raw_signals r
+        LEFT JOIN dim_date d ON d.date = r.trade_date
+        WHERE r.trade_date IS NULL OR r.trade_date NOT BETWEEN ? AND ?
+           OR d.date IS NULL OR NOT d.is_trading_day
+           OR r.position IS NULL OR r.position NOT IN (-1, 0, 1)
+           OR (r.position <> 0 AND
+               (r.model_formation_start IS NULL OR r.model_formation_end IS NULL
+                OR r.model_formation_start > r.model_formation_end
+                OR r.model_formation_end >= r.trade_date
+                OR r.model_hedge_ratio IS NULL OR NOT isfinite(r.model_hedge_ratio)
+                OR r.price_a IS NULL OR r.price_b IS NULL
+                OR NOT isfinite(r.price_a) OR NOT isfinite(r.price_b)
+                OR r.price_a <= 0 OR r.price_b <= 0))
+    """, [start, end]).fetchone()[0]
+    if invalid:
+        raise Blocked(f"invalid daily position state: {invalid} rows")
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE daily_state_new AS
+        SELECT CAST(trade_date AS DATE) AS state_date, pair_id, param_set_id, position,
+               CAST(model_formation_start AS DATE) AS model_formation_start,
+               CAST(model_formation_end AS DATE) AS model_formation_end,
+               model_hedge_ratio, price_a, price_b
+        FROM raw_signals WHERE position <> 0
+    """)
+    later = con.execute(
+        "SELECT count(*) FROM daily_position_snapshots WHERE variant_key = ? AND state_date > ?",
+        [variant_key, end],
+    ).fetchone()[0]
+    if later:
+        existing_days = con.execute("""
+            SELECT count(*) FROM dim_date d LEFT JOIN daily_position_snapshots s
+              ON s.variant_key = ? AND s.state_date = d.date
+            WHERE d.is_trading_day AND d.date BETWEEN ? AND ? AND s.state_date IS NULL
+        """, [variant_key, start, end]).fetchone()[0]
+        changed = con.execute("""
+            SELECT count(*) FROM (
+                (SELECT * FROM daily_state_new EXCEPT
+                 SELECT state_date, pair_id, param_set_id, position, model_formation_start,
+                        model_formation_end, model_hedge_ratio, price_a, price_b
+                 FROM daily_position_state WHERE variant_key = ? AND state_date BETWEEN ? AND ?)
+                UNION ALL
+                (SELECT state_date, pair_id, param_set_id, position, model_formation_start,
+                        model_formation_end, model_hedge_ratio, price_a, price_b
+                 FROM daily_position_state WHERE variant_key = ? AND state_date BETWEEN ? AND ?
+                 EXCEPT SELECT * FROM daily_state_new)
+            )
+        """, [variant_key, start, end, variant_key, start, end]).fetchone()[0]
+        signal_columns = ", ".join(["pair_id", "param_set_id", "date_key"] + TABLES["signals"][2][2:])
+        signal_changed = con.execute(f"""
+            SELECT count(*) FROM (
+                (SELECT {signal_columns} FROM src_signals EXCEPT
+                 SELECT {signal_columns} FROM fact_signal
+                 WHERE variant_key = ? AND date_key IN
+                    (SELECT date_key FROM dim_date WHERE date BETWEEN ? AND ?))
+                UNION ALL
+                (SELECT {signal_columns} FROM fact_signal
+                 WHERE variant_key = ? AND date_key IN
+                    (SELECT date_key FROM dim_date WHERE date BETWEEN ? AND ?)
+                 EXCEPT SELECT {signal_columns} FROM src_signals)
+            )
+        """, [variant_key, start, end, variant_key, start, end]).fetchone()[0]
+        if existing_days or changed or signal_changed:
+            raise Blocked("changed position state has later daily snapshots; replay is required")
+    return start, end
+
+
+def load_daily_state(con, variant_key, run_id, start, end):
+    con.execute("DELETE FROM daily_position_state WHERE variant_key = ? AND state_date BETWEEN ? AND ?",
+                [variant_key, start, end])
+    con.execute("INSERT INTO daily_position_state SELECT ?, * FROM daily_state_new", [variant_key])
+    con.execute("DELETE FROM daily_position_snapshots WHERE variant_key = ? AND state_date BETWEEN ? AND ?",
+                [variant_key, start, end])
+    con.execute("""
+        INSERT INTO daily_position_snapshots
+        SELECT ?, d.date, count(s.pair_id), ?
+        FROM dim_date d LEFT JOIN daily_state_new s ON s.state_date = d.date
+        WHERE d.is_trading_day AND d.date BETWEEN ? AND ?
+        GROUP BY d.date
+    """, [variant_key, run_id, start, end])
+
+
+def run(con, meta_log, run_id, variant_id, tables, source_dir=None, *, window_scope=None,
+        persist_daily_state=False):
     """Stage, check and load `tables` for one variant; returns {table: (rows_in, deleted, inserted)}."""
     key = con.execute("SELECT variant_key FROM dim_variant WHERE variant_id = ?", [variant_id]).fetchall()
     if not key:
         raise SystemExit(f"variant {variant_id!r} not in dim_variant: run `python warehouse/init_db.py` first")
     variant_key = key[0][0]
+    files_by_table = {
+        t: files_for(con, t, variant_id, source_dir,
+                     window_scope[t] if window_scope is not None else None)
+        for t in tables
+    }
+    if window_scope is not None:
+        missing = [t for t, files in files_by_table.items() if not files]
+        if missing:
+            raise Blocked(f"missing requested curated output for {variant_id}: {', '.join(missing)}")
     staged, failed = {}, []
     for t in tables:
-        files = files_for(con, t, variant_id, source_dir)
+        files = files_by_table[t]
         if not files:
             print(f"  {t:<12} no files, skipped", flush=True)
             continue
         n = stage(con, t, files, variant_key)
+        if window_scope is not None and t in ("signals", "backtest"):
+            start, end, _ = window_scope[t]
+            condition = (
+                "_date IS NULL OR _date NOT BETWEEN ? AND ?"
+                if t == "signals"
+                else "_date IS NULL OR _date <> ? OR test_end IS NULL OR CAST(test_end AS DATE) <> ?"
+            )
+            invalid = con.execute(
+                f"SELECT count(*) FROM src_{t} WHERE {condition}", [start, end]
+            ).fetchone()[0]
+            if invalid:
+                raise Blocked(f"{t}: {invalid} rows do not match requested test window {start}..{end}")
         res = checks(con, t)
         log_checks(meta_log, run_id, variant_id, t, n, res)
         failed += [(t, name, k, bad) for name, ok, k, bad in res if not ok]
@@ -252,13 +388,24 @@ def run(con, meta_log, run_id, variant_id, tables, source_dir=None):
     if failed:
         raise Blocked("; ".join(f"{t}.{name}: {k} rows ({', '.join(bad.ticker.astype(str).head(10))})"
                                 for t, name, k, bad in failed))
+    state_window = None
+    if persist_daily_state:
+        if window_scope is None or "signals" not in staged:
+            raise Blocked("daily position state requires scoped signals")
+        state_window = prepare_daily_state(con, variant_key, variant_id, window_scope["signals"])
     con.execute("SET VARIABLE run_id = ?", [run_id])
     con.execute("BEGIN")
     out = {}
-    for t, (n, windows) in staged.items():
-        deleted, inserted = load(con, t, variant_key, windows)
-        out[t] = (n, deleted, inserted)
-    con.execute("COMMIT")
+    try:
+        for t, (n, windows) in staged.items():
+            deleted, inserted = load(con, t, variant_key, windows)
+            out[t] = (n, deleted, inserted)
+        if state_window is not None:
+            load_daily_state(con, variant_key, run_id, *state_window)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
     for t, (n, d, i) in out.items():
         total = con.execute(f"SELECT count(*) FROM {TABLES[t][0]} WHERE variant_key = ?", [variant_key]).fetchall()[0][0]
         print(f"  {TABLES[t][0]:<22} deleted {d}, inserted {i}; total[{variant_id}] = {total}", flush=True)
@@ -273,11 +420,30 @@ def main(argv=None):
     p.add_argument("--run-id", help="Airflow run id <dag_id>.<task_id>.<ds>.<try>")
     p.add_argument("--db", help=f"DuckDB file (default {db_path()})")
     p.add_argument("--no-meta", action="store_true", help="do not write meta.* (local tests)")
+    p.add_argument("--persist-daily-state", action="store_true",
+                   help="atomically persist open daily positions from scoped grid signals")
+    for name in ("formation-start", "formation-end", "test-start", "test-end"):
+        p.add_argument(f"--{name}", type=dt.date.fromisoformat)
     args = p.parse_args(argv)
     tables = [t.strip() for t in args.tables.split(",") if t.strip()]
     unknown = set(tables) - set(TABLES)
     if unknown:
         p.error(f"unknown tables {sorted(unknown)}")
+    dates = (args.formation_start, args.formation_end, args.test_start, args.test_end)
+    if any(value is not None for value in dates):
+        if any(value is None for value in dates):
+            p.error("all four formation and test dates are required when selecting windows")
+        fs, fe, ts, te = dates
+        if not fs <= fe < ts <= te:
+            p.error("need formation_start <= formation_end < test_start <= test_end")
+        window_scope = {
+            "pair_funnel": (fs, fe, None),
+            "pair_stats": (fs, fe, None),
+            "signals": (ts, te, "grid"),
+            "backtest": (ts, te, "grid"),
+        }
+    else:
+        window_scope = None
 
     if args.no_meta:
         meta_log = _NoMeta()
@@ -291,7 +457,8 @@ def main(argv=None):
     try:
         con = connect(args.db, s3=not args.source_dir)
         apply_ddl(con)
-        out = run(con, meta_log, run_id, vid, tables, args.source_dir)
+        out = run(con, meta_log, run_id, vid, tables, args.source_dir, window_scope=window_scope,
+                  persist_daily_state=args.persist_daily_state)
         rows_in = sum(v[0] for v in out.values())
         meta_log.log_run_end(run_id, rows_in=rows_in, rows_out=sum(v[2] for v in out.values()), rows_quarantined=0,
                              status="success")

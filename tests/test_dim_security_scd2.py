@@ -9,7 +9,10 @@ Runs on an in-memory DuckDB with the config seeds (no MinIO, no PostgreSQL):
 (tests/ is not mounted into the containers, so the file is piped in; warehouse/ and config/ are.)
 """
 import datetime as dt
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 try:
     import duckdb  # noqa: F401
@@ -141,18 +144,174 @@ class DimSecurityScd2Tests(unittest.TestCase):
         fb = self.con.execute("SELECT name, valid_to FROM dim_security WHERE ticker = 'FB'").fetchall()
         self.assertEqual(fb, [("Meta Platforms, Inc.", D(2022, 6, 8))])
 
+    def test_out_of_order_change_preserves_later_version_and_rerun(self):
+        self.merge(D(2024, 1, 1))
+        future = self.universe.copy()
+        future.loc[future.ticker == "AAPL", "name"] = "Future Apple"
+        self.merge(D(2026, 6, 1), universe=future)
+        future_before = self.con.execute(
+            "SELECT security_key, name, valid_from, valid_to, is_current "
+            "FROM dim_security WHERE ticker = 'AAPL' AND valid_from = ?",
+            [D(2026, 6, 1)],
+        ).fetchone()
+
+        historical = self.universe.copy()
+        historical.loc[historical.ticker == "AAPL", "name"] = "Historical Apple"
+        self.assertEqual(self.merge(D(2025, 6, 1), universe=historical), (1, 1))
+        versions = self.con.execute(
+            "SELECT name, valid_from, valid_to, is_current FROM dim_security "
+            "WHERE ticker = 'AAPL' ORDER BY valid_from"
+        ).fetchall()
+        self.assertEqual(versions[1], ("Historical Apple", D(2025, 6, 1), D(2026, 5, 31), False))
+        self.assertEqual(self.con.execute(
+            "SELECT security_key, name, valid_from, valid_to, is_current "
+            "FROM dim_security WHERE ticker = 'AAPL' AND valid_from = ?",
+            [D(2026, 6, 1)],
+        ).fetchone(), future_before)
+        before = self.snapshot()
+        self.assertEqual(self.merge(D(2025, 6, 1), universe=historical), (0, 0))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_snapshot_selection_uses_latest_available_per_source(self):
+        from warehouse import common
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for source, day, value in [
+                ("manual", "2024-01-01", "manual-old"),
+                ("manual", "2024-03-01", "manual-new"),
+                ("sec", "2024-02-01", "sec-old"),
+                ("sec", "2024-04-01", "sec-new"),
+            ]:
+                folder = Path(tmp) / "raw" / "securities" / f"source={source}" / f"dt={day}"
+                folder.mkdir(parents=True)
+                self.con.execute("COPY (SELECT ? AS name) TO ? (FORMAT PARQUET)",
+                                 [value, str(folder / "part.parquet")])
+            with patch.object(common, "LAKE", tmp):
+                selected = common.latest_snapshot(self.con, "securities", D(2024, 3, 15))
+                self.assertEqual(set(selected["name"]), {"manual-new", "sec-old"})
+                with self.assertRaisesRegex(ValueError, "no securities snapshot available"):
+                    common.latest_snapshot(self.con, "securities", D(2023, 12, 31))
+                folder = Path(tmp) / "raw" / "securities" / "source=other" / "dt=2024-04-01"
+                folder.mkdir(parents=True)
+                self.con.execute("COPY (SELECT 'other-new' AS name) TO ? (FORMAT PARQUET)",
+                                 [str(folder / "part.parquet")])
+                with self.assertRaisesRegex(ValueError, "other"):
+                    common.latest_snapshot(self.con, "securities", D(2024, 3, 15))
+
+    def test_pre_rename_snapshot_does_not_extend_old_ticker_over_newer_ticker(self):
+        segments = self.m.with_sector_keys(
+            self.con, self.m.build_securities(self.universe, self.securities, self.changes, self.ranges))
+        self.m.merge_dim_security(self.con, segments, D(2026, 1, 1))
+        fb = segments[segments.ticker == "FB"].copy()
+        fb.loc[:, "valid_to"] = self.m.MAX_DATE
+        fb.loc[:, "is_current"] = True
+        before = self.snapshot()
+        self.m.merge_dim_security(self.con, fb, D(2021, 1, 1))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_historical_snapshot_must_supply_security_attributes(self):
+        universe = self.universe[self.universe.ticker == "AAPL"]
+        missing = self.securities[self.securities.ticker == "AAPL"]
+        with self.assertRaisesRegex(ValueError, "historical security snapshot lacks.*AAPL"):
+            self.m.build_securities(universe, missing, self.changes, self.ranges,
+                                   require_snapshot_attributes=True)
+        snapshot = self.securities.iloc[:1].copy()
+        snapshot.loc[:, "ticker"] = "AAPL"
+        snapshot.loc[:, "cik"] = 320193
+        snapshot.loc[:, "sic"] = 3571
+        snapshot.loc[:, "name"] = "Apple historical snapshot"
+        snapshot.loc[:, "successor_ticker"] = None
+        snapshot.loc[:, "is_delisted"] = False
+        result = self.m.build_securities(universe, snapshot, self.changes, self.ranges,
+                                         require_snapshot_attributes=True)
+        self.assertEqual(result.iloc[0]["name"], "Apple historical snapshot")
+
+    def test_historical_load_does_not_fall_back_to_current_seeds(self):
+        with patch.object(self.m, "latest_snapshot", return_value=None):
+            with self.assertRaisesRegex(ValueError, "historical securities snapshot unavailable"):
+                self.m._manual_securities(self.con, D(2020, 1, 1))
+            with self.assertRaisesRegex(ValueError, "historical ticker_changes snapshot unavailable"):
+                self.m._ticker_changes(self.con, D(2020, 1, 1))
+
+    def test_historical_merge_does_not_reverse_later_scd1_corrections(self):
+        segments = self.m.with_sector_keys(
+            self.con, self.m.build_securities(self.universe, self.securities, self.changes, self.ranges))
+        self.m.merge_dim_security(self.con, segments, D(2024, 1, 1))
+        later = segments.copy()
+        later.loc[later.ticker == "AAPL", "name"] = "Future Apple"
+        later.loc[later.ticker == "AAPL", "delisted_on"] = D(2026, 3, 1)
+        self.m.merge_dim_security(self.con, later, D(2026, 6, 1))
+        historical = segments.copy()
+        historical.loc[historical.ticker == "AAPL", "name"] = "Historical Apple"
+        self.m.merge_dim_security(self.con, historical, D(2025, 6, 1))
+        dates = self.con.execute(
+            "SELECT DISTINCT delisted_on FROM dim_security WHERE ticker = 'AAPL'"
+        ).fetchall()
+        self.assertEqual(dates, [(D(2026, 3, 1),)])
+
+    def test_historical_split_rekeys_existing_facts_by_their_dates(self):
+        self.merge(D(2024, 1, 1))
+        future = self.universe.copy()
+        future.loc[future.ticker == "AAPL", "name"] = "Future Apple"
+        self.merge(D(2026, 6, 1), universe=future)
+        old_key = self.con.execute(
+            "SELECT security_key FROM dim_security WHERE ticker = 'AAPL' AND valid_from < ?",
+            [D(2026, 6, 1)],
+        ).fetchone()[0]
+        for day in (20250101, 20250701):
+            self.con.execute(
+                """INSERT INTO fact_daily_price
+                   (variant_key, security_key, date_key, source_ticker, is_filled, run_id)
+                   VALUES (1, ?, ?, 'AAPL', false, 'run')""", [old_key, day])
+        self.con.execute(
+            """INSERT INTO fact_pair_funnel
+               (variant_key, pair_id, security_key_a, security_key_b, sector_key,
+                formation_start, formation_end_key, n_obs, stage_reached,
+                corr_threshold, coint_threshold, run_id)
+               VALUES (1, 'AAPL:X', ?, ?, 1, DATE '2025-01-01', 20250701,
+                       1, 'same_sector', 0.8, 0.05, 'run')""", [old_key, old_key])
+        self.con.execute(
+            """INSERT INTO fact_pair_stats
+               (variant_key, pair_id, security_key_a, security_key_b, formation_start,
+                formation_end_key, n_obs, corr, hedge_ratio, intercept, coint_pvalue,
+                spread_mean, spread_std, run_id)
+               VALUES (1, 'AAPL:X', ?, ?, DATE '2025-01-01', 20250701,
+                       1, 0.9, 1, 0, 0.01, 0, 1, 'run')""", [old_key, old_key])
+        historical = self.universe.copy()
+        historical.loc[historical.ticker == "AAPL", "name"] = "Historical Apple"
+        self.merge(D(2025, 6, 1), universe=historical)
+        new_key = self.con.execute(
+            "SELECT security_key FROM dim_security WHERE ticker = 'AAPL' AND valid_from = ?",
+            [D(2025, 6, 1)],
+        ).fetchone()[0]
+        self.assertEqual(self.con.execute(
+            "SELECT date_key, security_key FROM fact_daily_price ORDER BY date_key"
+        ).fetchall(), [(20250101, old_key), (20250701, new_key)])
+        for table in ("fact_pair_funnel", "fact_pair_stats"):
+            self.assertEqual(self.con.execute(
+                f"SELECT security_key_a, security_key_b FROM {table}"
+            ).fetchone(), (new_key, new_key))
+
     def test_ticker_change_arriving_later_splits_the_segment(self):
         no_changes = self.changes.iloc[0:0]
         self.merge(D(2026, 1, 1), changes=no_changes)
         sid = self.meta_id()
         self.assertEqual(as_of_ticker(self.con, sid, D(2022, 1, 1)), ["META"])
         meta_key = self.con.execute("SELECT security_key FROM dim_security WHERE ticker = 'META'").fetchone()[0]
+        self.con.execute(
+            """INSERT INTO fact_daily_price
+               (variant_key, security_key, date_key, source_ticker, is_filled, run_id)
+               VALUES (1, ?, 20220103, 'FB', false, 'run')""", [meta_key])
 
         self.merge(D(2026, 6, 1))
         self.assertEqual(as_of_ticker(self.con, sid, D(2022, 1, 1)), ["FB"])
         self.assertEqual(as_of_ticker(self.con, sid, D(2023, 1, 1)), ["META"])
         self.assertEqual(self.con.execute("SELECT security_key FROM dim_security WHERE ticker = 'META'").fetchone()[0],
                          meta_key, "the existing META version keeps its key")
+        self.assertEqual(self.con.execute(
+            """SELECT d.ticker FROM fact_daily_price f JOIN dim_security d USING (security_key)
+               WHERE f.date_key = 20220103"""
+        ).fetchone(), ("FB",))
 
     def test_one_current_version_and_no_overlaps(self):
         self.merge(D(2026, 1, 1))

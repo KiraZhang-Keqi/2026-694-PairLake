@@ -131,6 +131,28 @@ CREATE TABLE IF NOT EXISTS fact_signal (         -- curated/signals/ (#44)
     PRIMARY KEY (variant_key, pair_id, param_set_id, date_key)
 );
 
+CREATE TABLE IF NOT EXISTS daily_position_snapshots (
+    variant_key  INTEGER NOT NULL,
+    state_date   DATE NOT NULL,
+    open_count   INTEGER NOT NULL,
+    run_id       VARCHAR NOT NULL,
+    PRIMARY KEY (variant_key, state_date)
+);
+
+CREATE TABLE IF NOT EXISTS daily_position_state (
+    variant_key           INTEGER NOT NULL,
+    state_date            DATE NOT NULL,
+    pair_id               VARCHAR NOT NULL,
+    param_set_id          VARCHAR NOT NULL,
+    position              TINYINT NOT NULL,
+    model_formation_start DATE NOT NULL,
+    model_formation_end   DATE NOT NULL,
+    model_hedge_ratio     DOUBLE NOT NULL,
+    price_a               DOUBLE NOT NULL,
+    price_b               DOUBLE NOT NULL,
+    PRIMARY KEY (variant_key, state_date, pair_id, param_set_id)
+);
+
 CREATE TABLE IF NOT EXISTS fact_backtest_result (  -- curated/backtest/ (#44)
     variant_key     INTEGER NOT NULL,
     pair_id         VARCHAR NOT NULL,

@@ -31,6 +31,75 @@ def test_registered_variants_and_windows(tmp_path):
         registered_variants(tmp_path / "missing.yml")
 
 
+@pytest.mark.parametrize("sector_arg, expected", [
+    ([], "config/universe_milestone.csv"),
+    (["--sector-csv", "custom.csv"], "custom.csv"),
+])
+def test_candidate_main_uses_explicit_sector_universe(monkeypatch, sector_arg, expected):
+    import sys
+    from types import SimpleNamespace
+    import spark_jobs.common.curated as curated
+    import spark_jobs.pair_candidates as candidates
+
+    spark = MagicMock()
+    monkeypatch.setitem(sys.modules, "spark_jobs.common.spark",
+                        SimpleNamespace(get_spark=lambda _: spark))
+    monkeypatch.setattr(candidates, "screen_pairs", MagicMock(return_value=(MagicMock(), MagicMock())))
+    monkeypatch.setattr(curated, "write_window", MagicMock())
+    candidates.main(["--variant", "v1", "--formation-start", "2022-01-03",
+                     "--formation-end", "2022-12-30", *sector_arg])
+    spark.read.option.return_value.csv.assert_called_once_with(expected)
+
+
+def test_variant_main_defaults_to_milestone_sector_universe(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import spark_jobs.pair_variants as variants
+
+    spark = MagicMock()
+    monkeypatch.setitem(sys.modules, "spark_jobs.common.spark",
+                        SimpleNamespace(get_spark=lambda _: spark))
+    monkeypatch.setitem(sys.modules, "pyspark", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "pyspark.sql", SimpleNamespace(functions=MagicMock()))
+    monkeypatch.setattr(variants, "registered_variants", lambda _: ["v1"])
+    monkeypatch.setattr(variants, "run_variant", MagicMock(side_effect=RuntimeError("stop")))
+    with pytest.raises(RuntimeError, match="stop"):
+        variants.main(["--formation-start", "2022-01-03", "--formation-end", "2022-12-30",
+                       "--test-start", "2023-01-03", "--test-end", "2023-12-29"])
+    spark.read.option.return_value.csv.assert_called_once_with("config/universe_milestone.csv")
+
+
+def test_candidate_screen_reports_missing_sector_tickers(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from spark_jobs.pair_candidates import screen_pairs
+
+    column = MagicMock()
+    column.__le__.return_value = column
+    column.__gt__.return_value = column
+    column.__or__.return_value = column
+    functions = MagicMock()
+    functions.col.return_value = column
+    functions.trim.return_value = column
+    monkeypatch.setitem(sys.modules, "pyspark", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "pyspark.sql", SimpleNamespace(functions=functions))
+    prices, sectors, scoped, priced, securities, missing = [MagicMock() for _ in range(6)]
+    prices.filter.return_value.filter.return_value.select.return_value = scoped
+    scoped.filter.return_value.limit.return_value.count.return_value = 0
+    scoped.groupBy.return_value.count.return_value.filter.return_value.limit.return_value.count.return_value = 0
+    sectors.join.return_value.filter.return_value.limit.return_value.count.return_value = 0
+    sectors.groupBy.return_value.agg.return_value.filter.return_value.limit.return_value.count.return_value = 0
+    scoped.select.return_value.distinct.return_value = priced
+    priced.join.side_effect = [securities, missing]
+    securities.filter.return_value.limit.return_value.count.return_value = 0
+    missing.orderBy.return_value.limit.return_value.collect.return_value = [
+        SimpleNamespace(ticker="ABC"), SimpleNamespace(ticker="XYZ")]
+    with pytest.raises(ValueError, match="lack sector mappings: ABC, XYZ"):
+        screen_pairs(prices, sectors, variant_id="v1", run_id="run",
+                     formation_start="2022-01-03", formation_end="2022-12-30")
+    priced.join.assert_any_call(securities.select.return_value, "ticker", "left_anti")
+
+
 def test_finalize_funnel_traded_no_signal_and_rejected(spark):
     from pyspark.sql import functions as F
     funnel = spark.createDataFrame([
@@ -101,6 +170,7 @@ def test_compare_variants_preserves_absence_and_parameter_metrics(spark):
 def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
     import hashlib
 
+    from pyspark.sql import functions as F
     import spark_jobs.common.curated as curated
     import spark_jobs.common.spark as spark_module
     import spark_jobs.pair_variant_compare as comparison
@@ -126,6 +196,8 @@ def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
     flips.count.return_value = 2
     compare = MagicMock(return_value=comparison_frame)
     run_variant = MagicMock(side_effect=outputs)
+    verdict_changed = object()
+    column = MagicMock(return_value=verdict_changed)
 
     monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
     monkeypatch.setattr(curated, "read_window", read_window)
@@ -133,6 +205,7 @@ def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
     monkeypatch.setattr(variants, "registered_variants", lambda _path: variant_ids)
     monkeypatch.setattr(variants, "run_variant", run_variant)
     monkeypatch.setattr(comparison, "compare_variants", compare)
+    monkeypatch.setattr(F, "col", column)
 
     variants_main([
         "--variants-config", "unused.yml",
@@ -143,6 +216,8 @@ def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
         "--test-end", "2023-12-29",
     ])
 
+    column.assert_called_once_with("verdict_changed")
+    comparison_frame.filter.assert_called_once_with(verdict_changed)
     root = "s3a://lake/curated"
     expected_writes = []
     for variant, frames in zip(variant_ids, outputs):
@@ -171,3 +246,144 @@ def test_main_scopes_variant_outputs_by_windows_and_grid(monkeypatch):
     assert f"formation=2022-01-03_2022-12-30" in comparison_path
     assert f"test=2023-01-03_2023-12-29" in comparison_path
     assert f"variant_set={variant_set}" in comparison_path
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_variant_main_records_success_and_failure(monkeypatch, fails):
+    from dq import meta_log
+    from pyspark.sql import functions as F
+    import spark_jobs.common.curated as curated
+    import spark_jobs.common.spark as spark_module
+    import spark_jobs.pair_variant_compare as comparison
+    import spark_jobs.pair_variants as variants
+
+    spark = MagicMock()
+    runner = MagicMock(side_effect=RuntimeError("screening failed") if fails else None)
+    if not fails:
+        runner.return_value = tuple(MagicMock() for _ in range(4))
+    start = MagicMock(return_value="pairlake_variants.v1.manual.2024-06-11.1")
+    end = MagicMock()
+    monkeypatch.setattr(meta_log, "log_run_start", start)
+    monkeypatch.setattr(meta_log, "log_run_end", end)
+    monkeypatch.setattr(spark_module, "get_spark", lambda _name: spark)
+    monkeypatch.setattr(variants, "registered_variants", lambda _path: ["v1"])
+    monkeypatch.setattr(variants, "run_variant", runner)
+    monkeypatch.setattr(curated, "read_window", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr(curated, "write_window", MagicMock())
+    monkeypatch.setattr(comparison, "compare_variants", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr(F, "col", MagicMock(return_value=object()))
+    args = [
+        "--variant", "v1", "--log-meta", "--run-id", "pairlake_variants.v1.manual.2024-06-11.1",
+        "--formation-start", "2022-01-03", "--formation-end", "2022-12-30",
+        "--test-start", "2023-01-03", "--test-end", "2023-12-29",
+    ]
+    if fails:
+        with pytest.raises(RuntimeError, match="screening failed"):
+            variants.main(args)
+        end.assert_called_once_with(start.return_value, status="failed", error="RuntimeError('screening failed')")
+    else:
+        variants.main(args)
+        end.assert_called_once_with(start.return_value, status="success")
+    start.assert_called_once_with("pair_variants", variant_id="v1", run_id=args[4])
+    spark.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("has_candidates,has_stats,fail,warmup", [
+    (True, True, False, False), (True, True, False, True),
+    (False, False, False, False), (True, True, True, False),
+])
+def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_stats, fail, warmup):
+    import sys
+    import types
+    import spark_jobs.pair_backtest as backtest
+    import spark_jobs.pair_candidates as candidates_module
+    import spark_jobs.pair_cointegration as cointegration
+    import spark_jobs.pair_signals as signals_module
+    import spark_jobs.pair_variant_compare as comparison
+    import spark_jobs.pair_variants as variants
+
+    level = object()
+    pyspark = types.ModuleType("pyspark")
+    pyspark.StorageLevel = types.SimpleNamespace(DISK_ONLY=level)
+    sql = types.ModuleType("pyspark.sql")
+    sql.functions = MagicMock()
+    monkeypatch.setitem(sys.modules, "pyspark", pyspark)
+    monkeypatch.setitem(sys.modules, "pyspark.sql", sql)
+
+    funnel, updated, stats, signals, results, final = [
+        MagicMock(name=name) for name in
+        ("funnel", "updated", "stats", "signals", "backtests", "final")
+    ]
+    funnel.filter.return_value.limit.return_value.count.return_value = int(has_candidates)
+    funnel.withColumn.return_value = updated
+    stats.limit.return_value.count.return_value = int(has_stats)
+    prices = MagicMock()
+    prices.sparkSession.createDataFrame.side_effect = [stats, signals, results]
+    monkeypatch.setattr(candidates_module, "screen_pairs", MagicMock(return_value=(funnel, MagicMock())))
+    monkeypatch.setattr(cointegration, "run_cointegration", MagicMock(return_value=(updated, stats)))
+    monkeypatch.setattr(signals_module, "run_signals", MagicMock(return_value=signals))
+    monkeypatch.setattr(backtest, "run_backtest", MagicMock(return_value=results))
+    monkeypatch.setattr(comparison, "finalize_funnel", MagicMock(
+        side_effect=RuntimeError("finalization failed") if fail else None,
+        return_value=final))
+    def run():
+        return variants.run_variant(
+            prices, MagicMock(), variant_id="v1", run_id="run1",
+            formation_start="2022-01-03", formation_end="2022-12-30",
+            test_start="2023-01-03", test_end="2023-12-29",
+            warmup_from_formation=warmup)
+
+    if fail:
+        with pytest.raises(RuntimeError, match="finalization failed"):
+            run()
+    else:
+        assert run() == (final, stats, signals, results)
+    if has_stats:
+        assert signals_module.run_signals.call_args.kwargs["warmup_start"] == (
+            "2022-01-03" if warmup else None)
+    for frame in (funnel, updated, stats, signals, results):
+        frame.persist.assert_called_once_with(level)
+        frame.count.assert_called_once()
+    funnel.unpersist.assert_called_once_with(blocking=True)
+    updated.unpersist.assert_called_once_with(blocking=True)
+    for frame in (stats, signals, results):
+        if fail:
+            frame.unpersist.assert_called_once_with(blocking=True)
+        else:
+            frame.unpersist.assert_not_called()
+    if not fail:
+        final.persist.assert_called_once_with(level)
+        final.unpersist.assert_not_called()
+
+
+def test_variant_main_releases_all_outputs_when_write_fails(monkeypatch):
+    import sys
+    import types
+    import spark_jobs.common.curated as curated
+    import spark_jobs.pair_variants as variants
+
+    sql = types.ModuleType("pyspark.sql")
+    sql.functions = MagicMock()
+    pyspark = types.ModuleType("pyspark")
+    pyspark.sql = sql
+    monkeypatch.setitem(sys.modules, "pyspark", pyspark)
+    monkeypatch.setitem(sys.modules, "pyspark.sql", sql)
+    spark = MagicMock()
+    spark_module = types.ModuleType("spark_jobs.common.spark")
+    spark_module.get_spark = MagicMock(return_value=spark)
+    monkeypatch.setitem(sys.modules, "spark_jobs.common.spark", spark_module)
+    outputs = tuple(MagicMock() for _ in range(4))
+    monkeypatch.setattr(variants, "registered_variants", lambda _: ["v1"])
+    runner = MagicMock(return_value=outputs)
+    monkeypatch.setattr(variants, "run_variant", runner)
+    monkeypatch.setattr(curated, "write_window", MagicMock(side_effect=RuntimeError("write failed")))
+    with pytest.raises(RuntimeError, match="write failed"):
+        variants.main([
+            "--formation-start", "2022-01-03", "--formation-end", "2022-12-30",
+            "--test-start", "2023-01-03", "--test-end", "2023-12-29",
+            "--warmup-from-formation",
+        ])
+    assert runner.call_args.kwargs["warmup_from_formation"] is True
+    for frame in outputs:
+        frame.unpersist.assert_called_once_with(blocking=True)
+    spark.stop.assert_called_once()

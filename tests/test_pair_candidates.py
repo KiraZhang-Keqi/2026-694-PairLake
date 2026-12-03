@@ -184,6 +184,17 @@ def test_conflicting_sector_mappings_block(spark):
         )
 
 
+def test_missing_sector_reports_tickers_without_dropping_them(spark):
+    prices, sectors = input_data(spark)
+    sectors = sectors.filter(sectors.ticker != "SHORT")
+    with pytest.raises(ValueError, match="lack sector mappings: SHORT"):
+        screen_pairs(
+            prices, sectors, variant_id="test_variant", run_id="missing-sector",
+            formation_start="2022-01-03", formation_end="2022-01-08",
+            min_observations=4,
+        )
+
+
 def test_screening_parquet_roundtrip(spark, tmp_path):
     """Screening outputs survive writing to and reading from Parquet."""
     from datetime import date, timedelta

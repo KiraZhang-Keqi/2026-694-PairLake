@@ -2,9 +2,11 @@ import datetime as dt
 import unittest
 
 from dags.pairlake_windows import (
+    check_formation_transition,
     daily_branch_target,
     get_successful_formation,
     record_successful_formation,
+    resolve_test_window,
     select_formation_window,
     variable_key,
     weekly_branch_target,
@@ -77,9 +79,10 @@ class PairLakeWindowTests(unittest.TestCase):
             "yf_raw_survivors",
             "2024-01-01",
             marker,
+            lambda key: stored.get(key),
             lambda key, value: stored.update({key: value}),
         )
-        self.assertEqual(stored[variable_key("yf_raw_survivors")], marker)
+        self.assertEqual(stored[variable_key("yf_raw_survivors")], [marker])
 
         resolved = get_successful_formation(
             "yf_raw_survivors",
@@ -88,6 +91,25 @@ class PairLakeWindowTests(unittest.TestCase):
             lambda variant, start, end: True,
         )
         self.assertEqual(resolved, marker)
+
+    def test_out_of_order_runs_select_the_latest_eligible_formation(self):
+        stored = {}
+        older = {"formation_start": "2022-01-03", "formation_end": "2022-12-30",
+                 "screening_date": "2023-01-01"}
+        newer = {"formation_start": "2023-01-02", "formation_end": "2023-12-29",
+                 "screening_date": "2023-12-31"}
+        read = lambda key: stored.get(key)
+        write = lambda key, value: stored.update({key: value})
+        record_successful_formation("v1", "2024-01-01", newer, read, write)
+        record_successful_formation("v1", "2023-01-02", older, read, write)
+        record_successful_formation("v1", "2023-01-02", older, read, write)
+        self.assertEqual(len(stored[variable_key("v1")]), 2)
+        self.assertEqual(get_successful_formation(
+            "v1", "2023-02-01", read, lambda *args: True), older)
+        self.assertEqual(get_successful_formation(
+            "v1", "2024-02-01", read, lambda *args: True), newer)
+        self.assertIsNone(get_successful_formation(
+            "v1", "2022-01-01", read, lambda *args: True))
 
     def test_missing_pair_stats_for_saved_window_is_an_error(self):
         marker = {
@@ -102,6 +124,30 @@ class PairLakeWindowTests(unittest.TestCase):
                 lambda key: marker,
                 lambda variant, start, end: False,
             )
+
+    def test_test_window_starts_on_first_session_after_formation(self):
+        marker = {"formation_start": "2023-01-02", "formation_end": "2023-12-29",
+                  "screening_date": "2023-12-31"}
+        sessions = {"2024-01-02", "2024-01-03", "2024-01-04"}
+        first = resolve_test_window(marker, "2024-01-03", sessions, sessions)
+        next_day = resolve_test_window(marker, "2024-01-04", sessions, sessions)
+        self.assertEqual(first["test_start"], "2024-01-02")
+        self.assertEqual(next_day["test_start"], first["test_start"])
+        self.assertEqual(next_day["test_end"], "2024-01-04")
+        with self.assertRaisesRegex(ValueError, "missing for test trading dates"):
+            resolve_test_window(marker, "2024-01-04", sessions, sessions - {"2024-01-03"})
+
+    def test_formation_transition_blocks_lost_or_open_prior_state(self):
+        current = {"formation_start": "2023-01-09", "formation_end": "2024-01-05"}
+        previous = {"formation_start": "2023-01-02", "formation_end": "2023-12-29"}
+        with self.assertRaisesRegex(RuntimeError, "curated load"):
+            check_formation_transition(current, previous, False, 0)
+        with self.assertRaisesRegex(RuntimeError, "carry-forward"):
+            check_formation_transition(current, previous, True, 1)
+        check_formation_transition(current, previous, True, 0)
+        with self.assertRaisesRegex(RuntimeError, "curated load"):
+            check_formation_transition(current, current, False, 1)
+        check_formation_transition(current, current, True, 1)
 
 
 if __name__ == "__main__":

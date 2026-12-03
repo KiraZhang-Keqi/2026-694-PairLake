@@ -45,11 +45,12 @@ def validate_windows(formation_start, formation_end, test_start, test_end):
 
 def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
                 formation_end, test_start, test_end, corr_threshold=0.8,
-                min_observations=250, coint_threshold=0.05):
+                min_observations=250, coint_threshold=0.05,
+                warmup_from_formation=False):
     """Return final funnel, stats, full-grid signals, backtests for one variant.
 
-    Empty stages are handled by explicit schemas rather than assuming some
-    pairs always pass correlation or cointegration.
+    Empty stages have explicit schemas. Returned frames are disk-persisted;
+    callers must unpersist them after writing or consuming them.
     """
     from pyspark.sql import functions as F
     from spark_jobs.pair_candidates import screen_pairs
@@ -57,33 +58,62 @@ def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
     from spark_jobs.pair_signals import run_signals, SIGNALS_SCHEMA
     from spark_jobs.pair_backtest import run_backtest, PARAM_GRID, BACKTEST_SCHEMA
     from spark_jobs.pair_variant_compare import finalize_funnel
+    from pyspark import StorageLevel
 
     validate_windows(formation_start, formation_end, test_start, test_end)
     spark = prices.sparkSession
-    funnel, candidates = screen_pairs(
-        prices, sectors, variant_id=variant_id, run_id=run_id,
-        formation_start=formation_start, formation_end=formation_end,
-        corr_threshold=corr_threshold, min_observations=min_observations,
-        coint_threshold=coint_threshold)
-    if candidates.limit(1).count():
-        updated, stats = run_cointegration(prices, funnel, candidates,
-                                           variant_id=variant_id,
-                                           min_observations=min_observations)
-    else:
-        updated = (funnel.withColumn("coint_pvalue", F.lit(None).cast("double")))
-        stats = spark.createDataFrame([], RESULT_SCHEMA)
-    if stats.limit(1).count():
-        signals = run_signals(prices, stats, variant_id=variant_id,
-                              test_start=test_start, test_end=test_end,
-                              params=PARAM_GRID)
-        backtests = run_backtest(signals, stats, variant_id=variant_id,
-                                 test_start=test_start, test_end=test_end,
-                                 params=PARAM_GRID)
-    else:
-        signals = spark.createDataFrame([], SIGNALS_SCHEMA)
-        backtests = spark.createDataFrame([], BACKTEST_SCHEMA)
-    final = finalize_funnel(updated, signals, backtests)
-    return final, stats, signals, backtests
+    cached = []
+    completed = False
+
+    def materialize(frame):
+        cached.append(frame)
+        frame.persist(StorageLevel.DISK_ONLY)
+        frame.count()
+        return frame
+
+    def release(frame):
+        frame.unpersist(blocking=True)
+        cached[:] = [item for item in cached if item is not frame]
+
+    try:
+        funnel, _ = screen_pairs(
+            prices, sectors, variant_id=variant_id, run_id=run_id,
+            formation_start=formation_start, formation_end=formation_end,
+            corr_threshold=corr_threshold, min_observations=min_observations,
+            coint_threshold=coint_threshold)
+        funnel = materialize(funnel)
+        candidates = funnel.filter(F.col("reject_reason").isNull())
+        if candidates.limit(1).count():
+            updated, stats = run_cointegration(prices, funnel, candidates,
+                                               variant_id=variant_id,
+                                               min_observations=min_observations)
+        else:
+            updated = funnel.withColumn("coint_pvalue", F.lit(None).cast("double"))
+            stats = spark.createDataFrame([], RESULT_SCHEMA)
+        stats = materialize(stats)
+        updated = materialize(updated)
+        release(funnel)
+        if stats.limit(1).count():
+            signals = run_signals(prices, stats, variant_id=variant_id,
+                                  test_start=test_start, test_end=test_end,
+                                  params=PARAM_GRID,
+                                  warmup_start=formation_start if warmup_from_formation else None)
+            signals = materialize(signals)
+            backtests = run_backtest(signals, stats, variant_id=variant_id,
+                                     test_start=test_start, test_end=test_end,
+                                     params=PARAM_GRID)
+        else:
+            signals = materialize(spark.createDataFrame([], SIGNALS_SCHEMA))
+            backtests = spark.createDataFrame([], BACKTEST_SCHEMA)
+        backtests = materialize(backtests)
+        final = materialize(finalize_funnel(updated, signals, backtests))
+        release(updated)
+        completed = True
+        return final, stats, signals, backtests
+    finally:
+        if not completed:
+            for frame in reversed(cached):
+                frame.unpersist(blocking=True)
 
 
 def main(argv=None):
@@ -95,28 +125,40 @@ def main(argv=None):
     p.add_argument("--formation-end", required=True)
     p.add_argument("--test-start", required=True)
     p.add_argument("--test-end", required=True)
+    p.add_argument("--warmup-from-formation", action="store_true",
+                   help="use formation prices for rolling signal warm-up")
     p.add_argument("--corr-threshold", type=float, default=0.8)
     p.add_argument("--coint-threshold", type=float, default=0.05)
     p.add_argument("--min-observations", type=int, default=250)
-    p.add_argument("--sector-csv", default="config/universe_dev.csv")
+    p.add_argument("--sector-csv", default="config/universe_milestone.csv")
     p.add_argument("--prices-root", default="s3a://lake/processed/prices")
     p.add_argument("--curated-root", default="s3a://lake/curated")
     p.add_argument("--comparison-output")
     p.add_argument("--flips-output")
     p.add_argument("--run-id", default=None)
+    p.add_argument("--log-meta", action="store_true", help="record one variant run in PostgreSQL")
     args = p.parse_args(argv)
     validate_windows(args.formation_start, args.formation_end, args.test_start, args.test_end)
     registry = registered_variants(args.variants_config)
     variants = args.variant or registry
     if len(set(variants)) != len(variants) or any(v not in registry for v in variants):
         p.error("--variant must name distinct registered variants")
+    if args.log_meta and len(variants) != 1:
+        p.error("--log-meta requires exactly one variant")
 
     from spark_jobs.common.spark import get_spark
     from spark_jobs.common.curated import read_window, write_window
     from spark_jobs.pair_variant_compare import compare_variants
     from pyspark.sql import functions as F
-    spark = get_spark("pairlake-variant-comparison")
+    meta = None
+    metadata_run_id = None
+    if args.log_meta:
+        from dq import meta_log
+        meta = meta_log
+        metadata_run_id = meta.log_run_start("pair_variants", variant_id=variants[0], run_id=args.run_id)
+    spark = None
     try:
+        spark = get_spark("pairlake-variant-comparison")
         sectors = spark.read.option("header", True).csv(args.sector_csv)
         frames = []
         from functools import reduce
@@ -128,25 +170,28 @@ def main(argv=None):
                           .parquet(path))
             except Exception as exc:
                 raise RuntimeError(f"staging prices unavailable for registered variant={variant}: {path}") from exc
-            run_id = args.run_id or str(uuid.uuid4())
+            run_id = metadata_run_id or args.run_id or str(uuid.uuid4())
             final, stats, signals, backtests = run_variant(
                 prices, sectors, variant_id=variant, run_id=run_id,
                 formation_start=args.formation_start,
                 formation_end=args.formation_end,
                 test_start=args.test_start, test_end=args.test_end,
+                warmup_from_formation=args.warmup_from_formation,
                 corr_threshold=args.corr_threshold,
                 min_observations=args.min_observations,
                 coint_threshold=args.coint_threshold)
-            # Materialize backtest first: later writes can otherwise trigger
-            # recomputation of expensive grouped-map transformations.
-            for label, df in (("pair_funnel", final), ("pair_stats", stats),
-                              ("signals", signals), ("backtest", backtests)):
-                start, end = ((args.formation_start, args.formation_end)
-                              if label in ("pair_funnel", "pair_stats")
-                              else (args.test_start, args.test_end))
-                write_window(
-                    df, root, label, variant, start, end,
-                    suffix="grid" if label in ("signals", "backtest") else None)
+            try:
+                for label, df in (("pair_funnel", final), ("pair_stats", stats),
+                                  ("signals", signals), ("backtest", backtests)):
+                    start, end = ((args.formation_start, args.formation_end)
+                                  if label in ("pair_funnel", "pair_stats")
+                                  else (args.test_start, args.test_end))
+                    write_window(
+                        df, root, label, variant, start, end,
+                        suffix="grid" if label in ("signals", "backtest") else None)
+            finally:
+                for df in (final, stats, signals, backtests):
+                    df.unpersist(blocking=True)
             frames.append(variant)
             print(f"variant={variant} finished gold pair outputs")
 
@@ -175,8 +220,15 @@ def main(argv=None):
             args.flips_output or str(comparison_dir / "verdict_flips.parquet"))
         print(f"variants={len(variants)} comparisons={comparison.count()} "
               f"verdict_flip_rows={flips.count()}")
+        if meta is not None:
+            meta.log_run_end(metadata_run_id, status="success")
+    except Exception as exc:
+        if meta is not None:
+            meta.log_run_end(metadata_run_id, status="failed", error=repr(exc))
+        raise
     finally:
-        spark.stop()
+        if spark is not None:
+            spark.stop()
 
 
 if __name__ == "__main__":

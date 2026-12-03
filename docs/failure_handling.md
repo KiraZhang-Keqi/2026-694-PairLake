@@ -99,3 +99,21 @@ The following live and isolated checks have been executed:
 - Callback unit tests verified retry and final-failure status behavior.
 
 No normal project date or warehouse row was overwritten by these checks.
+
+On 2026-12-02, additional checks used a separate PostgreSQL database and a
+copy of the restored MinIO data:
+
+- The real `pairlake_daily.validate_schema` Airflow task read a corrupt
+  Parquet object in an otherwise unused `2025-11-20` partition. It exited
+  with code `2`, copied the object to quarantine, and recorded a blocked
+  run and a failed `schema_matches` check.
+- A loopback-only Tiingo failure exhausted retries and recorded a failed
+  ingestion run in PostgreSQL.
+- On synthetic copies, `price_jump` logged two failures with action `warn`,
+  while `unique_key` logged action `fix` and removed the duplicate row.
+- A synthetic dropped day was detected by Spark `find_gaps`; `missing_days`
+  and `missing_days_pct` were recorded with action `warn` in PostgreSQL.
+
+These are task-level and isolated check results, not evidence that a complete
+Airflow DAG ran, that downstream tasks were skipped, or that recovery after
+interrupting Spark succeeded.

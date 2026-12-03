@@ -45,29 +45,32 @@ def validate_params(params):
     return output
 
 
-def assign_positions(pdf, *, entry_z, exit_z):
+def _position_step(position, zscore, entry_z, exit_z):
+    if math.isfinite(zscore):
+        if position != 0:
+            if abs(zscore) < exit_z:
+                return 0, "EXIT"
+        elif zscore < -entry_z:
+            return 1, "LONG_SPREAD"
+        elif zscore > entry_z:
+            return -1, "SHORT_SPREAD"
+    return position, "HOLD"
+
+
+def assign_positions(pdf, *, entry_z, exit_z, initial_position=0):
     """Pure pandas state machine. Only valid completed daily z-scores can trade.
 
     Entries happen only while flat. A position is held until |z| < exit_z;
     there are no instantaneous flips from long to short (or vice versa).
     """
     import numpy as np
+    if initial_position not in (-1, 0, 1):
+        raise ValueError("initial_position must be -1, 0, or 1")
     result = pdf.sort_values("trade_date").copy()
-    position = 0
+    position = int(initial_position)
     signals, positions = [], []
     for z in result["zscore"].to_numpy():
-        signal = "HOLD"
-        if np.isfinite(z):
-            if position != 0:
-                if abs(z) < exit_z:
-                    position = 0
-                    signal = "EXIT"
-            elif z < -entry_z:
-                position = 1
-                signal = "LONG_SPREAD"
-            elif z > entry_z:
-                position = -1
-                signal = "SHORT_SPREAD"
+        position, signal = _position_step(position, z, entry_z, exit_z)
         signals.append(signal)
         positions.append(position)
     result["signal"] = signals
@@ -75,19 +78,132 @@ def assign_positions(pdf, *, entry_z, exit_z):
     return result
 
 
+def assign_positions_across_formations(pdf, *, entry_z, exit_z, initial_position=0,
+                                       initial_formation=None, initial_hedge_ratio=None,
+                                       expected_trade_dates=None):
+    """Choose one model score per day, retaining an open position's formation.
+
+    The input is one pair and parameter with one row per available model/date.
+    ``is_current`` identifies the model eligible for a new entry, if any.
+    Callers must provide the held model on every day until the position exits.
+    """
+    import numpy as np
+    import pandas as pd
+
+    required = {"trade_date", "formation_start", "formation_end", "hedge_ratio",
+                "zscore", "is_current"}
+    missing = required - set(pdf.columns)
+    if missing:
+        raise ValueError(f"formation scores missing columns: {sorted(missing)}")
+    for key in ("variant_id", "pair_id", "param_set_id"):
+        if key in pdf.columns and (pdf[key].isna().any() or pdf[key].nunique() > 1):
+            raise ValueError(f"formation scores must contain one {key}")
+    if not (math.isfinite(entry_z) and math.isfinite(exit_z) and 0 <= exit_z < entry_z):
+        raise ValueError("need finite 0 <= exit_z < entry_z")
+    if initial_position not in (-1, 0, 1):
+        raise ValueError("initial_position must be -1, 0, or 1")
+    if bool(initial_position) != (initial_formation is not None):
+        raise ValueError("an open position requires its original formation")
+    if bool(initial_position) != (initial_hedge_ratio is not None):
+        raise ValueError("an open position requires its original hedge ratio")
+
+    def formation_key(start, end):
+        start, end = pd.Timestamp(start), pd.Timestamp(end)
+        if pd.isna(start) or pd.isna(end) or start > end:
+            raise ValueError("invalid formation dates")
+        return start.date(), end.date()
+
+    held = formation_key(*initial_formation) if initial_formation is not None else None
+    position = int(initial_position)
+    frames = []
+    ratios = {}
+    if held is not None:
+        beta = float(initial_hedge_ratio)
+        if not math.isfinite(beta):
+            raise ValueError("invalid initial hedge ratio")
+        ratios[held] = beta
+    data = pdf.sort_values("trade_date")
+    if data["trade_date"].isna().any():
+        raise ValueError("null trade date")
+    groups = {day: candidates for day, candidates in data.groupby(
+        data["trade_date"].map(lambda value: pd.Timestamp(value).date()), sort=True)}
+    if expected_trade_dates is None:
+        days = sorted(groups)
+    else:
+        dates = [pd.Timestamp(day) for day in expected_trade_dates]
+        if any(pd.isna(day) for day in dates):
+            raise ValueError("null expected trade date")
+        days = [day.date() for day in dates]
+        if len(set(days)) != len(days) or set(groups) - set(days):
+            raise ValueError("invalid expected trade dates")
+        days.sort()
+    for day in days:
+        candidates = groups.get(day)
+        if candidates is None:
+            if position:
+                raise ValueError("open position missing its original formation score")
+            continue
+        models = {}
+        current = None
+        for _, row in candidates.iterrows():
+            key = formation_key(row["formation_start"], row["formation_end"])
+            if key[1] >= pd.Timestamp(day).date():
+                raise ValueError("formation must end before the trade date")
+            if key in models:
+                raise ValueError("duplicate formation score for trade date")
+            beta = float(row["hedge_ratio"])
+            if not math.isfinite(beta):
+                raise ValueError("invalid formation hedge ratio")
+            if key in ratios and ratios[key] != beta:
+                raise ValueError("formation hedge ratio changed")
+            ratios[key] = beta
+            if not isinstance(row["is_current"], (bool, np.bool_)):
+                raise ValueError("is_current must be boolean")
+            models[key] = row
+            if row["is_current"]:
+                if current is not None:
+                    raise ValueError("multiple current formations for trade date")
+                current = key
+        selected = held if position else current
+        if selected is None:
+            continue
+        if selected not in models:
+            raise ValueError("open position missing its original formation score")
+        row = models[selected].copy()
+        zscore = row["zscore"]
+        zscore = float("nan") if pd.isna(zscore) else float(zscore)
+        position, signal = _position_step(position, zscore, entry_z, exit_z)
+        held = selected if position else None
+        row["signal"] = signal
+        row["position"] = position
+        frames.append(row)
+    if not frames:
+        return data.iloc[0:0].assign(signal=pd.Series(dtype="object"),
+                                      position=pd.Series(dtype="int8"))
+    result = pd.DataFrame(frames).reset_index(drop=True)
+    result["position"] = result["position"].astype(np.int8)
+    return result
+
+
 def run_signals(prices, pair_stats, *, variant_id, test_start, test_end,
-                params=DEFAULT_PARAMS):
+                params=DEFAULT_PARAMS, warmup_start=None, initial_positions=None):
     """Generate the #42 curated signals Spark DataFrame.
 
     All prices are the specified variant's positive staging adj_close values.
-    Rolling statistics use only test-window rows up to and INCLUDING the
-    current close. The position is recorded at that close; there is NO P&L here.
+    By default rolling statistics use only test-window rows. If warmup_start
+    is supplied, earlier observations contribute to rolling statistics, but
+    output contains only test rows. Positions start flat unless an explicit
+    initial_positions frame supplies the previous close's position by pair and
+    parameter.
+    The position is recorded at that close; there is NO P&L here.
     """
     from pyspark.sql import functions as F, Window
 
     settings = validate_params(params)
     if test_start > test_end:
         raise ValueError("test_start must not exceed test_end")
+    if warmup_start is not None and warmup_start > test_start:
+        raise ValueError("warmup_start must not exceed test_start")
     required_stats = {"variant_id", "run_id", "pair_id", "ticker_a", "ticker_b",
                       "formation_end", "hedge_ratio"}
     required_prices = {"variant_id", "ticker", "trade_date", "adj_close"}
@@ -109,7 +225,7 @@ def run_signals(prices, pair_stats, *, variant_id, test_start, test_end,
         raise ValueError("invalid hedge ratio")
 
     p = (prices.filter(F.col("variant_id") == variant_id)
-         .filter(F.col("trade_date").between(test_start, test_end))
+         .filter(F.col("trade_date").between(warmup_start or test_start, test_end))
          .select("ticker", "trade_date", "adj_close"))
     if p.filter(F.col("trade_date").isNull() | F.col("adj_close").isNull() |
                 F.isnan("adj_close") | (F.col("adj_close") <= 0)).limit(1).count():
@@ -125,7 +241,8 @@ def run_signals(prices, pair_stats, *, variant_id, test_start, test_end,
                       F.col("b.adj_close").alias("price_b"), F.col("s.hedge_ratio")))
     # Never silently produce zero signal rows for a cointegrated pair.
     missing = (stats.select("pair_id").distinct()
-               .join(joined.select("pair_id").distinct(), "pair_id", "left_anti"))
+               .join(joined.filter(F.col("trade_date") >= F.lit(test_start).cast("date"))
+                     .select("pair_id").distinct(), "pair_id", "left_anti"))
     if missing.limit(1).count():
         raise ValueError("cointegrated pair missing aligned test prices")
 
@@ -154,11 +271,52 @@ def run_signals(prices, pair_stats, *, variant_id, test_start, test_end,
     result = subsets[0]
     for part in subsets[1:]:
         result = result.unionByName(part)
+    result = result.filter(F.col("trade_date") >= F.lit(test_start).cast("date"))
+    if initial_positions is not None:
+        keys = ["variant_id", "pair_id", "param_set_id"]
+        missing_columns = set(keys + ["position"]) - set(initial_positions.columns)
+        if missing_columns:
+            raise ValueError(f"initial positions missing columns: {sorted(missing_columns)}")
+        model_columns = {"model_formation_start", "model_formation_end", "model_hedge_ratio"}
+        present_model_columns = model_columns & set(initial_positions.columns)
+        if present_model_columns and present_model_columns != model_columns:
+            raise ValueError("initial positions require complete formation and hedge-ratio state")
+        initial = initial_positions.filter(F.col("variant_id") == variant_id)
+        if initial.groupBy(*keys).count().filter("count > 1").limit(1).count():
+            raise ValueError("duplicate initial position key")
+        if initial.filter(F.col("position").isNull() | ~F.col("position").isin(-1, 0, 1)).limit(1).count():
+            raise ValueError("initial position must be -1, 0, or 1")
+        if present_model_columns:
+            if "formation_start" not in stats.columns:
+                raise ValueError("pair_stats missing formation_start for initial position models")
+            model_stats = stats.withColumn("_model_present", F.lit(True)).alias("s")
+            model = (initial.filter(F.col("position") != 0).alias("i")
+                     .join(model_stats, ["variant_id", "pair_id"], "left"))
+            invalid_model = model.filter(
+                F.col("s._model_present").isNull()
+                | F.col("i.model_formation_start").isNull()
+                | F.col("i.model_formation_end").isNull()
+                | F.col("i.model_hedge_ratio").isNull()
+                | ~F.col("i.model_formation_start").eqNullSafe(F.col("s.formation_start"))
+                | ~F.col("i.model_formation_end").eqNullSafe(F.col("s.formation_end"))
+                | ~F.col("i.model_hedge_ratio").eqNullSafe(F.col("s.hedge_ratio")))
+            if invalid_model.limit(1).count():
+                raise ValueError("open initial position missing its original formation model")
+        missing_initial = (initial.filter(F.col("position") != 0).select(*keys)
+                           .join(result.select(*keys).distinct(), keys, "left_anti"))
+        if missing_initial.limit(1).count():
+            raise ValueError("open initial position missing pair or parameter signal history")
+        result = result.join(
+            initial.select(*keys, F.col("position").alias("_initial_position")), keys, "left"
+        ).fillna({"_initial_position": 0})
+    else:
+        result = result.withColumn("_initial_position", F.lit(0))
 
     def apply_state(pdf):
         first = pdf.iloc[0]
         out = assign_positions(pdf, entry_z=float(first["entry_z"]),
-                               exit_z=float(first["exit_z"]))
+                               exit_z=float(first["exit_z"]),
+                               initial_position=int(first["_initial_position"]))
         fields = ["variant_id", "run_id", "pair_id", "param_set_id", "trade_date",
                   "price_a", "price_b", "spread", "spread_mean", "spread_std",
                   "zscore", "signal", "position"]
