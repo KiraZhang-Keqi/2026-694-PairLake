@@ -92,10 +92,18 @@ def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
                         "ticker", "inner"))
     if securities.filter(F.col("sector").isNull()).limit(1).count():
         raise ValueError("null sector in security master")
-    missing = (prices.select("ticker").distinct()
-               .join(securities.select("ticker"), "ticker", "left_anti").limit(1).count())
-    if missing:
-        raise ValueError("some priced tickers lack sector mappings")
+    # Tickers that have prices but are not in the sector file are outside the
+    # screening universe (e.g. dev sector file, milestone prices): leave them
+    # out with a warning. A ticker that IS in the file with a blank or
+    # conflicting sector still blocks above: that is bad data, not scope.
+    unmapped = (prices.select("ticker").distinct()
+                .join(securities.select("ticker"), "ticker", "left_anti"))
+    n_unmapped = unmapped.count()
+    if n_unmapped:
+        sample = [r.ticker for r in unmapped.orderBy("ticker").limit(10).collect()]
+        print(f"[screen_pairs] WARNING {n_unmapped} priced tickers are not in the sector file "
+              f"and are left out of pair screening, e.g. {sample}", flush=True)
+        prices = prices.join(securities.select("ticker"), "ticker", "left_semi")
 
     a = securities.alias("a")
     b = securities.alias("b")
