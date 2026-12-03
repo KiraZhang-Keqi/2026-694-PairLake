@@ -150,6 +150,21 @@ def test_duplicate_ticker_date_blocks(spark):
         )
 
 
+def test_tickers_without_sector_are_left_out(spark, capsys):
+    """Priced tickers missing from the sector file are skipped, not fatal."""
+    prices, sectors = input_data(spark)
+    sectors = sectors.filter("ticker != 'C'")  # C has prices, no sector row
+    funnel, candidates = screen_pairs(
+        prices, sectors, variant_id="test_variant", run_id="unmapped-run",
+        formation_start="2022-01-03", formation_end="2022-01-08",
+        corr_threshold=0.8, min_observations=4,
+    )
+    pairs = {r.pair_id for r in funnel.select("pair_id").collect()}
+    assert pairs and not any("C" in p.split(":") for p in pairs)
+    assert "A:B" in {r.pair_id for r in candidates.select("pair_id").collect()}
+    assert "1 priced tickers are not in the sector file" in capsys.readouterr().out
+
+
 def test_conflicting_sector_mappings_block(spark):
     """Conflicting classifications must not be silently selected."""
     from datetime import date

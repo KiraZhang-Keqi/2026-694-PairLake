@@ -41,6 +41,9 @@ with DAG(
     schedule=None,
     catchup=False,
     max_active_runs=1,
+    # each task is a whole Spark job (local mode, driver memory from SPARK_DRIVER_MEMORY):
+    # run the variants one after another, or several drivers share the scheduler container's memory
+    max_active_tasks=1,
     default_args=DEFAULT_ARGS,
     params={
         "formation_start": Param(
