@@ -65,6 +65,32 @@ def available():
     return _cached(("available",), 10, scan)
 
 
+def status():
+    """What the warehouse holds when the dashboard has nothing to show (No-data page): prices per variant,
+    pair result rows, summary rows, and whether the demo file exists."""
+    out = {"warehouse": {"exists": os.path.exists(WAREHOUSE_DB)}, "demo": os.path.exists(DEMO_DB)}
+    if not out["warehouse"]["exists"]:
+        return out
+    try:
+        con = duckdb.connect(WAREHOUSE_DB, read_only=True)
+    except Exception as e:  # locked by a writer, or not a DuckDB file
+        out["warehouse"]["error"] = str(e)
+        return out
+    try:
+        tables = {r[0] for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
+        count = lambda t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] if t in tables else None
+        prices = []
+        if {"fact_daily_price", "dim_variant"} <= tables:
+            prices = [{"variant": v, "rows": n} for v, n in con.execute(
+                "SELECT v.variant_id, count(*) FROM fact_daily_price f JOIN dim_variant v USING (variant_key) "
+                "GROUP BY 1 ORDER BY 1").fetchall()]
+        out["warehouse"].update(prices=prices, pair_rows=count("fact_pair_funnel"),
+                                summary_rows=count("summary_variant_compare"))
+    finally:
+        con.close()
+    return out
+
+
 def resolve(source=None):
     """(key, path) for a requested source; (None, None) when there is no data at all."""
     avail = available()

@@ -52,12 +52,19 @@ const tag = (cls, text) => `<span class="tag ${cls}">${text}</span>`;
 const signed = (x, d = 2) => (x == null || Number.isNaN(x) ? "–" : `${x > 0 ? "+" : ""}${Number(x).toFixed(d)}`);
 const tone = (x) => (x == null || Number.isNaN(x) || x === 0 ? "" : x > 0 ? "up" : "dn");
 
+// reject_detail comes in two spellings: the contract / mock data (`corr 0.29 < 0.50`) and the Spark pair jobs
+// (`corr=0.7105187518405075, required=0.8`); both are rounded here.
 function reason(detail) {
   if (!detail) return "passed every gate";
+  const n = (x, d) => Number(x).toFixed(d);
   return detail
     .replace(/n_obs (\d+) < (\d+)/, "only $1 days of history (needs $2)")
-    .replace(/corr (-?[\d.]+) < ([\d.]+)/, "correlation $1 is below $2")
-    .replace(/coint p ([\d.]+) ≥ ([\d.]+)/, "not cointegrated (p-value $1, needs < $2)")
+    .replace(/aligned price days=(\d+), valid paired returns=(\d+), required=(\d+)/,
+      (_, days, rets, need) => `only ${rets} paired returns of history (needs ${need})`)
+    .replace(/corr (-?[\d.]+) < ([\d.]+)/, (_, c, t) => `correlation ${n(c, 2)} is below ${n(t, 2)}`)
+    .replace(/corr=(-?[\d.]+), required=([\d.]+)/, (_, c, t) => `correlation ${n(c, 2)} is below ${n(t, 2)}`)
+    .replace(/coint p ([\d.]+) ≥ ([\d.]+)/, (_, p, t) => `not cointegrated (p-value ${n(p, 3)}, needs < ${t})`)
+    .replace(/coint p=([\d.]+), required < ([\d.]+)/, (_, p, t) => `not cointegrated (p-value ${n(p, 3)}, needs < ${t})`)
     .replace(/no entry with .*/, "no trade signal in the test period");
 }
 
@@ -225,7 +232,13 @@ function stepState(s) {
 const CONTROL = { split: "Split adjustment", ticker: "Ticker mapping (SCD2)", gaps: "Gap fill + DQ exclusions",
   survivorship: "Point-in-time universe", source: "Second-source cross-check", hero: "All controls" };
 const materiality = (c) => (c.flipped >= 3 ? ["critical", "High"] : c.flipped > 0 ? ["major", "Medium"] : c.affected > 0 ? ["minor", "Low"] : ["", "None"]);
-const share = (x, d = 0) => (x == null || Number.isNaN(x) ? "–" : `${(100 * x).toFixed(d)}%`);
+const share = (x, d = 0) => {
+  if (x == null || Number.isNaN(x)) return "–";
+  const p = 100 * x;
+  if (p !== 0 && Math.abs(p) < 1) return Math.abs(p) < 0.01 ? "<0.01%" : `${p.toFixed(2)}%`;  // 11 of 7,489 = 0.15%, not 0%
+  return `${p.toFixed(d)}%`;
+};
+const SAME = 0.005;  // Sharpe changes below this print as "unchanged" (they round to 0.00)
 
 // ------------------------------------------------------------------ page: summary
 async function pageHome() {
@@ -242,7 +255,8 @@ async function pageHome() {
   const atRisk = o.pairs ? o.flipped / o.pairs : null;
 
   const take = [];
-  if (dS != null) take.push(`Avg. Sharpe of traded pairs moves from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b> once all data controls apply${edgeGone
+  if (dS != null && Math.abs(dS) < SAME) take.push(`Data controls leave the avg. Sharpe of traded pairs unchanged at <b>${fmt(B.sharpe)}</b>: the cleaning changes individual pair decisions, not the book's average.`);
+  else if (dS != null) take.push(`Avg. Sharpe of traded pairs moves from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b> once all data controls apply${edgeGone
     ? `; <b class="dn">the uncontrolled edge does not survive</b>.` : A.sharpe > 0 ? ` (${share(dS / A.sharpe)}).` : "."}`);
   take.push(`<b>${o.flipped} of ${o.pairs}</b> pairs (${share(atRisk)}) change trade decision depending on data handling.`);
   take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> runs failed or blocked` : "no failed runs"}` : ""}.`);
@@ -258,7 +272,7 @@ async function pageHome() {
       hasHero ? `<a href="#/stories/hero">Full impact analysis</a>` : "")}</div>
     <div style="margin-top:22px" data-tour="kpis">${kpis([
       stat("Avg. Sharpe, uncontrolled", A ? fmt(A.sharpe) : "–", "naive vendor feed"),
-      stat("Avg. Sharpe, controlled", B ? fmt(B.sharpe) : "–", dS != null ? `<span class="${tone(dS)}">Δ ${signed(dS)}</span>` : ""),
+      stat("Avg. Sharpe, controlled", B ? fmt(B.sharpe) : "–", dS == null ? "" : Math.abs(dS) < SAME ? "unchanged" : `<span class="${tone(dS)}">Δ ${signed(dS)}</span>`),
       stat("Decisions at risk", `${o.flipped}<span class="muted" style="font-size:16px;font-weight:500"> / ${o.pairs}</span>`, `${share(atRisk)} of pairs`,
         "Pair reaches a different gate, or its backtest changes sign, between data versions"),
       stat("Pairs traded", B ? int(B.traded) : "–", A ? `${int(A.traded)} uncontrolled` : ""),
@@ -583,7 +597,7 @@ async function pagePair(id) {
     </div>
     <div data-tour="pair-summary">${panel("Summary", `<div class="answer">${parts.join(" ")}</div>`, `${esc(d.sector)}`)}</div>
 
-    <div class="section" data-tour="pair-verdicts">${section(1, "Decision by data version", "Gates: same sector → correlated (≥ 0.50) → cointegrated (p < 0.05) → traded. Rows that differ mean the conclusion depends on data handling.")}
+    <div class="section" data-tour="pair-verdicts">${section(1, "Decision by data version", `Gates: same sector → correlated (${d.corr_threshold != null ? `≥ ${fmt(d.corr_threshold)}` : "threshold"}) → cointegrated (${d.coint_threshold != null ? `p < ${fmt(d.coint_threshold)}` : "threshold"}) → traded. Rows that differ mean the conclusion depends on data handling.`)}
       ${table([
         { label: "Data version", html: (r) => `<b>${esc(vname(r.variant))}</b>` },
         { label: "Gates", html: (r) => `<span class="gates">${[1, 2, 3, 4].map((g) => `<span class="${g <= r.rank ? "on" : "off"}">■</span>`).join("")}</span>` },
@@ -777,6 +791,41 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") showStep(tour.i - 1);
 });
 
+// ------------------------------------------------------------------ page: no data yet (setup checklist)
+async function pageNoData() {
+  let st = null;
+  try { st = await (await fetch("/api/status")).json(); } catch { /* old server: show the plain message */ }
+  const w = st?.warehouse || {};
+  const priceRows = (w.prices || []).reduce((n, r) => n + r.rows, 0);
+  const steps = [
+    ["Price data in the warehouse", priceRows > 0,
+      priceRows > 0 ? `${int(priceRows)} rows in <code>fact_daily_price</code> across ${w.prices.length} data versions`
+        : w.exists ? "the warehouse has no prices yet" : "no warehouse file yet",
+      "<code>make snapshot-restore FILE=…</code> (team snapshot), or the backfill + staging jobs (docs/dataset_sizes.md)"],
+    ["Pair results", (w.pair_rows || 0) > 0,
+      (w.pair_rows || 0) > 0 ? `${int(w.pair_rows)} rows in <code>fact_pair_funnel</code>` : "no pair results loaded",
+      "the pair pipeline (<code>pairlake_variants</code>), then <code>make curated VARIANT=…</code> per variant"],
+    ["Dashboard summaries", (w.summary_rows || 0) > 0,
+      (w.summary_rows || 0) > 0 ? `${int(w.summary_rows)} rows` : "not built",
+      "<code>make impact</code>, then <code>make summaries</code>"],
+  ];
+  const next = steps.find((x) => !x[1]);
+  $app().innerHTML = `
+    ${header({ crumb: "Setup", title: "No data yet",
+      lead: next ? `Nothing to show until the pipeline has produced pair results. Next step: <b>${next[0].toLowerCase()}</b>.` : "The warehouse is complete; reload the page." })}
+    ${w.error ? `<p class="table-note dn">Could not read the warehouse: ${esc(w.error)}</p>` : ""}
+    <div class="section" style="margin-top:0">${section(1, "Pipeline status on this machine", "")}
+      ${table([
+        { label: "Step", html: (r) => `<b>${r[0]}</b>` },
+        { label: "Status", html: (r) => (r[1] ? tag("t-ok", "Done") : r === next ? tag("minor", "Next") : tag("", "Waiting")) },
+        { label: "Found", html: (r) => r[2] },
+        { label: "How to produce it", html: (r) => (r[1] ? `<span class="muted">–</span>` : r[3]) },
+      ], steps)}
+      ${(w.prices || []).length ? `<p class="table-note">Prices per data version: ${w.prices.map((r) => `${esc(r.variant)} ${int(r.rows)}`).join(" · ")}</p>` : ""}
+    </div>
+    <p class="table-note" style="margin-top:18px">${st?.demo ? "A demo file exists but has no summaries; rerun" : "To preview the pages with synthetic results, run"} <code>make demo-data</code>.</p>`;
+}
+
 // ------------------------------------------------------------------ router + chrome
 async function route() {
   const [, page = "", ...rest] = location.hash.replace(/^#/, "").split("/");
@@ -788,7 +837,7 @@ async function route() {
   try {
     if (!state.meta) await loadMeta();
     if (!state.meta.source) {
-      $app().innerHTML = `${header({ crumb: "Setup", title: "No data yet", lead: "Run <code>make demo-data</code> for demo data, or run the pipeline and <code>make summaries</code>." })}`;
+      await pageNoData();
       return;
     }
     const scrollTop = window.scrollY;
