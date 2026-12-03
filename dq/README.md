@@ -30,6 +30,10 @@
   (`runner.staging_quarantine`).
 * **Variants**: a variant with `dq_exclusions: false` downgrades its **soft** checks to `warn`; hard checks keep their
   action (docs/contracts/staging.md).
+* **Isolated experiments**: `PAIRLAKE_LAKE_ROOT` redirects staging and quarantine paths, and
+  `PAIRLAKE_VARIANTS_CONFIG` selects a variant registry. `clean_prices` and `adjust_prices` accept
+  `--disable-dq` only under `s3a://lake/tmp/`; this bypasses their checks and must not be used for production.
+  The adjustment job additionally requires survivors, no gap filling, and no DQ exclusions.
 
 ## Built-in checks
 
