@@ -1,7 +1,10 @@
 import sys
 import types
 import unittest
+import datetime as dt
+import importlib.util
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +122,7 @@ class PairLakeDailyDagTests(unittest.TestCase):
             "spark_signals_backtest",
             "finalize_pair_funnel",
             "load_curated",
+            "skip_curated_load",
             "dq_impact",
             "quality_checks_curated",
         }.issubset(tasks))
@@ -133,15 +137,15 @@ class PairLakeDailyDagTests(unittest.TestCase):
         self.assertIn("resolve_formation_window", tasks["daily_analysis_branch"].upstream_task_ids)
         self.assertIn("daily_analysis_branch", tasks["spark_signals_backtest"].upstream_task_ids)
         self.assertIn("spark_signals_backtest", tasks["finalize_pair_funnel"].upstream_task_ids)
-        self.assertEqual(
-            tasks["load_curated"].upstream_task_ids,
-            {"finalize_pair_funnel", "skip_daily_signals_backtest"},
-        )
+        self.assertEqual(tasks["load_curated"].upstream_task_ids, {"finalize_pair_funnel"})
+        self.assertEqual(tasks["skip_curated_load"].upstream_task_ids, {"skip_daily_signals_backtest"})
+        self.assertEqual(tasks["dq_impact"].upstream_task_ids, {"load_curated", "skip_curated_load"})
         self.assertIn("load_curated", tasks["dq_impact"].upstream_task_ids)
         self.assertIn("dq_impact", tasks["quality_checks_curated"].upstream_task_ids)
 
         self.assertIn("register_variants", tasks["extract_securities"].upstream_task_ids)
         self.assertIn("register_variants", tasks["extract_corporate_actions"].upstream_task_ids)
+        self.assertIn("python -m dq.meta_log register", tasks["register_variants"].kwargs["bash_command"])
         self.assertEqual(
             tasks["extract"].upstream_task_ids,
             {"extract_securities", "extract_corporate_actions"},
@@ -177,6 +181,7 @@ class PairLakeDailyDagTests(unittest.TestCase):
         }
         self.assertIn("--start {{ macros.ds_add(ds, -7) }} --end {{ ds }}",
                       tasks["load_duckdb"].kwargs["bash_command"])
+        self.assertIn("--as-of {{ ds }}", tasks["init_warehouse"].kwargs["bash_command"])
 
     def test_weekly_screening_and_daily_analysis_commands_use_separate_windows(self):
         tasks = {
@@ -187,13 +192,24 @@ class PairLakeDailyDagTests(unittest.TestCase):
         screening = tasks["spark_pair_screening"].kwargs["bash_command"]
         daily = tasks["spark_signals_backtest"].kwargs["bash_command"]
         self.assertIn("pair_candidates.py", screening)
+        self.assertIn("--sector-csv /opt/airflow/config/universe_milestone.csv", screening)
         self.assertIn("pair_cointegration.py", screening)
         self.assertIn("task_ids='select_weekly_window'", screening)
         self.assertIn("task_ids='resolve_formation_window'", daily)
-        self.assertIn("--test-start {{ ds }} --test-end {{ ds }}", daily)
+        self.assertIn("--daily-position-state", daily)
+        self.assertIn("['test_start']", daily)
+        self.assertIn("--test-end {{ ds }}", daily)
+        self.assertIn("--warmup-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }}",
+                      daily)
         finalizer = tasks["finalize_pair_funnel"].kwargs["bash_command"]
         self.assertIn("finalize_pair_funnel.py", finalizer)
-        self.assertIn("--test-start {{ ds }} --test-end {{ ds }}", finalizer)
+        self.assertIn("['test_start']", finalizer)
+        self.assertIn("--test-end {{ ds }}", finalizer)
+        load = tasks["load_curated"].kwargs["bash_command"]
+        self.assertIn("['formation_start']", load)
+        self.assertIn("['formation_end']", load)
+        self.assertIn("['test_start']", load)
+        self.assertIn("--test-end {{ ds }}", load)
 
     def test_retry_callback_waits_for_final_attempt(self):
         class Task:
@@ -208,6 +224,73 @@ class PairLakeDailyDagTests(unittest.TestCase):
 
         context["task_instance"].try_number = 3
         self.assertTrue(self.module._should_record_final_failure(context))
+
+    def test_resolver_blocks_transition_with_open_positions(self):
+        old = {"formation_start": "2023-01-02", "formation_end": "2023-12-29",
+               "screening_date": "2023-12-31"}
+        new = {"formation_start": "2023-01-09", "formation_end": "2024-01-05",
+               "screening_date": "2024-01-07"}
+        models = types.ModuleType("airflow.models")
+        models.Variable = types.SimpleNamespace(get=lambda *args, **kwargs: [old, new])
+        meta = MagicMock()
+        cursor = meta.connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("pairlake_daily.load_curated.2024-01-05.1",)
+        dq = types.ModuleType("dq")
+        dq.meta_log = meta
+        warehouse = MagicMock()
+        warehouse.execute.return_value.fetchone.return_value = (1, 0)
+        common = types.ModuleType("warehouse.common")
+        common.connect = lambda **kwargs: warehouse
+        sessions = {dt.date(2024, 1, 5), dt.date(2024, 1, 8)}
+        with patch.dict(sys.modules, {"airflow.models": models, "dq": dq, "warehouse.common": common}), \
+             patch.object(self.module, "_variant_from_context", return_value="v1"), \
+             patch.object(self.module, "pair_stats_output_exists", return_value=True), \
+             patch.object(self.module, "lake_dates_and_price_dates", return_value=(sessions, sessions)):
+            with self.assertRaisesRegex(RuntimeError, "carry-forward"):
+                self.module._resolve_formation_window(ds="2024-01-08")
+            warehouse.execute.return_value.fetchone.return_value = (0, 0)
+            resolved = self.module._resolve_formation_window(ds="2024-01-08")
+            self.assertEqual(resolved["test_start"], "2024-01-08")
+
+    @unittest.skipIf(importlib.util.find_spec("duckdb") is None, "requires duckdb")
+    def test_resolver_checks_persisted_signal_run(self):
+        import duckdb
+        from warehouse.common import apply_ddl
+
+        old = {"formation_start": "2023-01-02", "formation_end": "2023-12-29",
+               "screening_date": "2023-12-31"}
+        new = {"formation_start": "2023-01-09", "formation_end": "2024-01-05",
+               "screening_date": "2024-01-07"}
+        models = types.ModuleType("airflow.models")
+        models.Variable = types.SimpleNamespace(get=lambda *args, **kwargs: [old, new])
+        meta = MagicMock()
+        cursor = meta.connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("pairlake_daily.load_curated.2024-01-05.1",)
+        dq = types.ModuleType("dq")
+        dq.meta_log = meta
+
+        def warehouse_connection(**kwargs):
+            con = duckdb.connect(":memory:")
+            apply_ddl(con)
+            con.execute("""INSERT INTO dim_variant
+                (variant_key, variant_id, source, cleaning_profile, split_adjust,
+                 gap_policy, ticker_mapping, dq_exclusions, universe_mode)
+                VALUES (1, 'v1', 'yfinance', 'raw', false, 'none', false, false, 'survivors')""")
+            con.execute("""INSERT INTO fact_signal
+                (variant_key, pair_id, param_set_id, date_key, price_a, price_b, spread,
+                 signal, position, run_id)
+                VALUES (1, 'A:B', 'grid', 20240105, 1, 1, 0, 'HOLD', 0, 'other-load')""")
+            return con
+
+        common = types.ModuleType("warehouse.common")
+        common.connect = warehouse_connection
+        sessions = {dt.date(2024, 1, 5), dt.date(2024, 1, 8)}
+        with patch.dict(sys.modules, {"airflow.models": models, "dq": dq, "warehouse.common": common}), \
+             patch.object(self.module, "_variant_from_context", return_value="v1"), \
+             patch.object(self.module, "pair_stats_output_exists", return_value=True), \
+             patch.object(self.module, "lake_dates_and_price_dates", return_value=(sessions, sessions)):
+            with self.assertRaisesRegex(RuntimeError, "do not match"):
+                self.module._resolve_formation_window(ds="2024-01-08")
 
 
 if __name__ == "__main__":

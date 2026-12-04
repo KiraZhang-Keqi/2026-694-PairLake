@@ -54,7 +54,7 @@ Later runs take seconds.
 - **Bucket `lake` missing / Airflow DB missing after changing `infra/.env`**: init only runs on
   empty volumes. Run `make reset` then `make up`.
 - **Scheduler killed / Spark out of memory** (task exit code -9): the Airflow containers run Spark with
-  `SPARK_MASTER=local[4]` (4 cores per job); lower it to `local[2]` or lower `SPARK_DRIVER_MEMORY` in
+  `SPARK_MASTER=local[2]` (2 cores per job); lower it to `local[1]` or lower `SPARK_DRIVER_MEMORY` in
   `infra/.env`, or raise Docker Desktop RAM and `AIRFLOW_MEM_LIMIT`. Then `make up`.
 - **Apple Silicon (M1/M2/M3)**: all images are multi-arch; nothing extra needed.
 - **Windows line endings**: `.gitattributes` forces LF. If you cloned before it existed,

@@ -82,19 +82,68 @@ def validate_formation_marker(marker, logical_date):
 
 
 def get_successful_formation(variant, logical_date, get_variable, has_pair_stats):
-    marker = get_variable(variable_key(variant))
-    if marker is None:
+    stored = get_variable(variable_key(variant))
+    if stored is None:
         return None
-    marker = validate_formation_marker(marker, logical_date)
+    markers = stored if isinstance(stored, list) else [stored]
+    eligible = []
+    for marker in markers:
+        if not isinstance(marker, dict) or "screening_date" not in marker:
+            raise ValueError("stored formation marker has invalid dates")
+        try:
+            screening = _as_date(marker["screening_date"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("stored formation marker has invalid dates") from exc
+        marker = validate_formation_marker(marker, screening + dt.timedelta(days=1))
+        if screening < _as_date(logical_date):
+            eligible.append(marker)
+    if not eligible:
+        return None
+    marker = max(eligible, key=lambda value: value["screening_date"])
     if not has_pair_stats(variant, marker["formation_start"], marker["formation_end"]):
         raise RuntimeError("stored formation marker has no matching pair_stats output")
     return marker
 
 
-def record_successful_formation(variant, logical_date, marker, set_variable):
+def record_successful_formation(variant, logical_date, marker, get_variable, set_variable):
     marker = validate_formation_marker(marker, logical_date)
-    set_variable(variable_key(variant), marker)
+    key = variable_key(variant)
+    stored = get_variable(key)
+    markers = [] if stored is None else stored if isinstance(stored, list) else [stored]
+    if any(not isinstance(value, dict) or "screening_date" not in value for value in markers):
+        raise ValueError("stored formation marker has invalid dates")
+    markers = [value for value in markers if value["screening_date"] != marker["screening_date"]]
+    markers.append(marker)
+    set_variable(key, sorted(markers, key=lambda value: value["screening_date"]))
     return marker
+
+
+def resolve_test_window(marker, logical_date, trading_dates, available_dates):
+    """Recompute one formation's test history from its first trading session."""
+    marker = validate_formation_marker(marker, logical_date)
+    test_date = _as_date(logical_date)
+    trading = sorted({_as_date(value) for value in trading_dates})
+    if test_date not in trading:
+        return marker
+    sessions = [day for day in trading if _as_date(marker["formation_end"]) < day <= test_date]
+    if not sessions:
+        raise ValueError("no test trading sessions after formation")
+    available = {_as_date(value) for value in available_dates}
+    missing = [day.isoformat() for day in sessions if day not in available]
+    if missing:
+        raise ValueError(f"processed prices missing for test trading dates: {', '.join(missing[:10])}")
+    return {**marker, "test_start": sessions[0].isoformat(), "test_end": test_date.isoformat()}
+
+
+def check_formation_transition(current, previous, prior_load_succeeded, open_positions):
+    """Block a formation change when the preceding trading state is unsafe."""
+    same = previous is not None and all(
+        current[key] == previous[key] for key in ("formation_start", "formation_end")
+    )
+    if previous is not None and not prior_load_succeeded:
+        raise RuntimeError("previous trading day's curated load has not succeeded")
+    if not same and open_positions:
+        raise RuntimeError("open positions require carry-forward of their original formation")
 
 
 def daily_branch_target(logical_date, trading_dates, available_dates, has_formation):

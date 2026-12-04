@@ -28,7 +28,9 @@ BACKTEST_SCHEMA = """
 """
 
 
-def summarize_path(pdf, hedge_ratio, *, test_start, test_end):
+def summarize_path(pdf, hedge_ratio, *, test_start, test_end, initial_position=0,
+                   previous_price_a=None, previous_price_b=None, initial_hedge_ratio=None,
+                   hedge_ratio_column=None):
     """Summarize one (variant, run, pair, parameter) daily signal path.
 
     Input must include trade_date, price_a, price_b, signal, position.
@@ -56,12 +58,36 @@ def summarize_path(pdf, hedge_ratio, *, test_start, test_end):
     beta = float(hedge_ratio)
     if not math.isfinite(beta):
         raise ValueError("nonfinite hedge_ratio")
-    # First test day has no preceding test-day position or return.
-    # Signals record positions at the close. Avoid look-ahead by lagging.
-    previous_position = np.r_[0.0, position[:-1]]
-    ret_a = np.r_[0.0, a[1:] / a[:-1] - 1.0]
-    ret_b = np.r_[0.0, b[1:] / b[:-1] - 1.0]
-    pnl = previous_position * (ret_a - beta * ret_b) / (1.0 + abs(beta))
+    if initial_position not in (-1, 0, 1):
+        raise ValueError("initial_position must be -1, 0, or 1")
+    if (previous_price_a is None) != (previous_price_b is None):
+        raise ValueError("both previous prices are required")
+    if initial_position and previous_price_a is None:
+        raise ValueError("previous prices are required for an open initial position")
+    if previous_price_a is not None:
+        prior_a, prior_b = float(previous_price_a), float(previous_price_b)
+        if not (math.isfinite(prior_a) and math.isfinite(prior_b) and prior_a > 0 and prior_b > 0):
+            raise ValueError("invalid previous prices")
+    else:
+        prior_a, prior_b = a[0], b[0]
+    if hedge_ratio_column is not None:
+        if hedge_ratio_column not in p.columns:
+            raise ValueError("missing signal hedge ratio column")
+        betas = p[hedge_ratio_column].to_numpy(dtype=float)
+        if not np.all(np.isfinite(betas)):
+            raise ValueError("nonfinite signal hedge ratio")
+        if initial_position and initial_hedge_ratio is None:
+            raise ValueError("initial hedge ratio is required for an open position")
+    else:
+        betas = np.full(len(p), beta)
+    prior_beta = beta if initial_hedge_ratio is None else float(initial_hedge_ratio)
+    if not math.isfinite(prior_beta):
+        raise ValueError("nonfinite initial hedge ratio")
+    previous_position = np.r_[float(initial_position), position[:-1]]
+    previous_beta = np.r_[prior_beta, betas[:-1]]
+    ret_a = a / np.r_[prior_a, a[:-1]] - 1.0
+    ret_b = b / np.r_[prior_b, b[:-1]] - 1.0
+    pnl = previous_position * (ret_a - previous_beta * ret_b) / (1.0 + np.abs(previous_beta))
     if not np.all(np.isfinite(pnl)):
         raise ValueError("nonfinite daily P&L")
     # Stable compounding via product: negative equity is possible in this
@@ -157,12 +183,24 @@ def main(argv=None):
     parser.add_argument("--formation-end", required=True)
     parser.add_argument("--test-start", required=True)
     parser.add_argument("--test-end", required=True)
+    parser.add_argument("--warmup-start", help="include earlier prices in rolling statistics only")
+    parser.add_argument("--daily-position-state", action="store_true",
+                        help="read the saved position snapshot before the test window")
     parser.add_argument("--prices-root", default="s3a://lake/processed/prices")
     parser.add_argument("--curated-root", default="s3a://lake/curated")
     args = parser.parse_args(argv)
     from spark_jobs.common.spark import get_spark
     from spark_jobs.common.curated import read_window, write_window
     from spark_jobs.pair_signals import run_signals
+
+    states = None
+    if args.daily_position_state:
+        from warehouse.common import connect, latest_daily_position_state
+        con = connect(s3=False)
+        try:
+            _, _, states = latest_daily_position_state(con, args.variant, args.test_start)
+        finally:
+            con.close()
 
     spark = get_spark("pairlake-parameter-grid-backtest")
     try:
@@ -172,9 +210,19 @@ def main(argv=None):
                   .parquet(f"{prices_root}/variant_id={args.variant}/"))
         stats = read_window(spark, root, "pair_stats", args.variant,
                             args.formation_start, args.formation_end)
+        initial = None
+        if states is not None:
+            initial = spark.createDataFrame(
+                [(args.variant, *state) for state in states],
+                "variant_id string, pair_id string, param_set_id string, position tinyint, "
+                "model_formation_start date, model_formation_end date, model_hedge_ratio double, "
+                "price_a double, price_b double")
         signals = run_signals(prices, stats, variant_id=args.variant,
                               test_start=args.test_start, test_end=args.test_end,
-                              params=PARAM_GRID)
+                              params=PARAM_GRID, warmup_start=args.warmup_start,
+                              initial_positions=initial)
+        if states:
+            raise RuntimeError("open daily position state requires carry-aware backtesting before publication")
         signals.cache()
         write_window(signals, root, "signals", args.variant,
                      args.test_start, args.test_end, suffix="grid")

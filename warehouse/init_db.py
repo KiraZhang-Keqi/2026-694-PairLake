@@ -17,7 +17,9 @@ Safe to re-run (daily DAG or after a config change):
                      - a name or sector change on the segment open at --as-of closes its version (valid_to =
                        as-of - 1, is_current = false) and opens a new one from as-of; segments that ended before
                        as-of keep the attributes they were recorded with
-                     - cik / delisted_on are corrections: overwritten on every version of the security
+                     - cik / delisted_on are corrections: overwritten on every version unless the merge predates
+                       an existing later version, in which case the later corrections are retained
+                     - splitting a version rekeys existing price and pair facts in the affected date interval
                      - security_id never changes, so price history stitches across a ticker change
                    Keys never change; the same input on the same day changes nothing.
 
@@ -120,19 +122,23 @@ def load_dim_variant(con):
 
 # ---------------------------------------------------------------- dim_security
 
-def _manual_securities(con):
-    df = latest_snapshot(con, "securities")
+def _manual_securities(con, as_of=None):
+    df = latest_snapshot(con, "securities", as_of)
     if df is not None:
         return df, "raw/securities"
+    if as_of is not None and as_of < dt.date.today():
+        raise ValueError(f"historical securities snapshot unavailable on or before {as_of}")
     df = pd.read_csv(MANUAL_CSV, dtype={"cik": "Int64", "sic": "Int32"})
     df["delist_date"] = pd.to_datetime(df["delist_date"]).dt.date
     df["source"] = "manual"
     return df, "config seed"
 
 
-def _ticker_changes(con):
-    df = latest_snapshot(con, "ticker_changes")
+def _ticker_changes(con, as_of=None):
+    df = latest_snapshot(con, "ticker_changes", as_of)
     if df is None:
+        if as_of is not None and as_of < dt.date.today():
+            raise ValueError(f"historical ticker_changes snapshot unavailable on or before {as_of}")
         df = pd.read_csv(CHANGES_CSV, dtype={"cik": "Int64"})
     df["change_date"] = pd.to_datetime(df["change_date"]).dt.date
     return df
@@ -150,7 +156,7 @@ def _val(*values):
     return next((v for v in values if v is not None and not pd.isna(v)), None)
 
 
-def build_securities(universe, securities, changes, ranges):
+def build_securities(universe, securities, changes, ranges, *, require_snapshot_attributes=False):
     """One row per (security, ticker version): the contract's dim_security columns minus keys + sector name.
 
     universe   : DataFrame ticker, cik, name, sic, sector (config/universe_*.csv); defines which securities exist
@@ -164,9 +170,16 @@ def build_securities(universe, securities, changes, ranges):
     renamed_from = {r.new_ticker: r for _, r in changes.iterrows()}
 
     out = []
+    incomplete = []
     for _, u in universe.iterrows():
         succ = by_successor.get(u.ticker)
         s = succ if succ is not None else by_ticker.get(u.ticker)
+        if require_snapshot_attributes and (
+            s is None or pd.isna(s.cik) or pd.isna(s.sic)
+            or _sector(s.sic, ranges) is None or pd.isna(s["name"]) or not str(s["name"]).strip()
+        ):
+            incomplete.append(u.ticker)
+            continue
         first = succ.ticker if succ is not None else u.ticker  # FRCB -> security FRC
         cik = _val(s.cik if s is not None else None, u.get("cik"))
         sic = _val(s.sic if s is not None else None, u.get("sic"))
@@ -191,6 +204,9 @@ def build_securities(universe, securities, changes, ranges):
                 "is_current": last, "delisted_on": delisted_on,
                 "universe_ticker": u.ticker,
             })
+    if incomplete:
+        raise ValueError("historical security snapshot lacks CIK, name or mapped SIC for: "
+                         + ", ".join(sorted(incomplete)[:10]))
     df = pd.DataFrame(out)
     dup = df[df.duplicated(["security_id", "valid_from"], keep=False)]
     if len(dup):
@@ -223,23 +239,51 @@ def merge_dim_security(con, segments, as_of):
                                    starts at the segment start (a ticker change can split an existing segment)
       name/sector changed and the segment is open at as_of (and its latest version started before as_of)
                                 -> close the latest version at as_of - 1, open a new one [as_of, segment end]
-      changed otherwise         -> overwrite in place: a same-day rerun or future-dated version is a correction,
-                                   a segment that ended before as_of keeps its recorded attributes
+      historical as_of          -> split or correct only the version active on that date, preserving later versions
+      changed otherwise         -> overwrite a same-day version; ended segments keep their recorded attributes
     """
     cur = con.execute("SELECT * FROM dim_security").df()
     for c in ("valid_from", "valid_to", "delisted_on"):
         cur[c] = cur[c].map(_day)
     next_key = int(cur.security_key.max()) + 1 if len(cur) else 1
-    updates, inserts, closed = {}, [], 0
+    updates, inserts, remaps, shifted_keys, closed = {}, [], [], [], 0
+    future_ids = set(cur.loc[cur.valid_from > as_of, "security_id"]) if len(cur) else set()
+    latest = cur.sort_values("valid_from").drop_duplicates("security_id", keep="last").set_index("security_id")
 
     for seg in segments.to_dict("records"):
+        if seg["security_id"] in future_ids:
+            seg.update({c: latest.loc[seg["security_id"], c] for c in CORRECTED})
         seg_from, seg_to = _day(seg["valid_from"]), _day(seg["valid_to"])
         mine = cur[(cur.security_id == seg["security_id"]) & (cur.ticker == seg["ticker"])].sort_values("valid_from")
         if mine.empty:
+            if seg["security_id"] in future_ids:
+                raise ValueError(f"historical ticker {seg['ticker']} conflicts with existing later security history")
             inserts.append({**seg, "valid_from": seg_from, "valid_to": seg_to})
             continue
         first, last = mine.iloc[0].to_dict(), mine.iloc[-1].to_dict()
+        if seg["security_id"] in future_ids:
+            active = mine[(mine.valid_from <= as_of) & (mine.valid_to >= as_of)]
+            if len(active) > 1:
+                raise ValueError(f"overlapping security versions for {seg['security_id']} at {as_of}")
+            if active.empty and seg_from <= as_of <= seg_to:
+                raise ValueError(f"historical ticker {seg['ticker']} has no matching version at {as_of}")
+            if len(active) and seg_from <= as_of <= seg_to:
+                row = active.iloc[0].to_dict()
+                if not all(_same(row[c], seg[c]) for c in TRACKED):
+                    if row["valid_from"] == as_of:
+                        updates.setdefault(row["security_key"], row).update({c: seg[c] for c in TRACKED})
+                    else:
+                        prior_end, prior_current = row["valid_to"], bool(row["is_current"])
+                        updates.setdefault(row["security_key"], row).update(
+                            valid_to=as_of - dt.timedelta(days=1), is_current=False)
+                        inserts.append({**seg, "valid_from": as_of,
+                                        "valid_to": prior_end, "is_current": prior_current})
+                        remaps.append((row["security_key"], len(inserts) - 1, as_of, prior_end))
+                        closed += 1
+            continue
         if first["valid_from"] != seg_from:  # stored in `updates`; `row` below is this dict when first is last
+            if first["valid_from"] < seg_from:
+                shifted_keys.append(first["security_key"])
             updates.setdefault(first["security_key"], first)["valid_from"] = seg_from
         changed = not all(_same(last[c], seg[c]) for c in TRACKED)
         open_at = seg_from <= as_of <= seg_to
@@ -247,6 +291,7 @@ def merge_dim_security(con, segments, as_of):
         if changed and open_at and row["valid_from"] < as_of:
             row.update(valid_to=as_of - dt.timedelta(days=1), is_current=False)
             inserts.append({**seg, "valid_from": as_of, "valid_to": seg_to})
+            remaps.append((row["security_key"], len(inserts) - 1, as_of, seg_to))
             closed += 1
         else:
             if changed and row["valid_from"] >= as_of:
@@ -266,7 +311,40 @@ def merge_dim_security(con, segments, as_of):
         con.register("i", i)
         con.execute(f"INSERT INTO dim_security (security_key, {', '.join(cols)}) SELECT security_key, {', '.join(cols)} FROM i")
         con.unregister("i")
-    fix = segments.drop_duplicates("security_id")[["security_id"] + CORRECTED]
+    if remaps:
+        mapped = pd.DataFrame([
+            (old_key, next_key + index, int(start.strftime("%Y%m%d")), int(end.strftime("%Y%m%d")))
+            for old_key, index, start, end in remaps
+        ], columns=["old_key", "new_key", "start_key", "end_key"])
+        con.register("security_remaps", mapped)
+        for table, date_col, key_cols in (
+            ("fact_daily_price", "date_key", ("security_key",)),
+            ("fact_pair_funnel", "formation_end_key", ("security_key_a", "security_key_b")),
+            ("fact_pair_stats", "formation_end_key", ("security_key_a", "security_key_b")),
+        ):
+            for key_col in key_cols:
+                con.execute(f"""UPDATE {table} SET {key_col} = r.new_key FROM security_remaps r
+                                WHERE {table}.{key_col} = r.old_key
+                                  AND {table}.{date_col} BETWEEN r.start_key AND r.end_key""")
+        con.unregister("security_remaps")
+    if shifted_keys:
+        con.register("shifted_security_keys", pd.DataFrame({"security_key": shifted_keys}))
+        for table, date_col, key_cols in (
+            ("fact_daily_price", "date_key", ("security_key",)),
+            ("fact_pair_funnel", "formation_end_key", ("security_key_a", "security_key_b")),
+            ("fact_pair_stats", "formation_end_key", ("security_key_a", "security_key_b")),
+        ):
+            for key_col in key_cols:
+                con.execute(f"""UPDATE {table} SET {key_col} = replacement.security_key
+                    FROM shifted_security_keys shifted
+                    JOIN dim_security original ON original.security_key = shifted.security_key
+                    JOIN dim_security replacement ON replacement.security_id = original.security_id
+                    WHERE {table}.{key_col} = shifted.security_key
+                      AND {table}.{date_col} < CAST(strftime(original.valid_from, '%Y%m%d') AS INTEGER)
+                      AND {table}.{date_col} BETWEEN CAST(strftime(replacement.valid_from, '%Y%m%d') AS INTEGER)
+                                                AND CAST(strftime(replacement.valid_to, '%Y%m%d') AS INTEGER)""")
+        con.unregister("shifted_security_keys")
+    fix = segments[~segments.security_id.isin(future_ids)].drop_duplicates("security_id")[["security_id"] + CORRECTED]
     con.register("f", fix)
     con.execute(f"""UPDATE dim_security SET {', '.join(f'{c} = f.{c}' for c in CORRECTED)}
                     FROM f WHERE dim_security.security_id = f.security_id""")
@@ -275,10 +353,12 @@ def merge_dim_security(con, segments, as_of):
 
 
 def load_dim_security(con, tickers_file, ranges, as_of=None):
+    as_of = as_of or dt.date.today()
     universe = pd.read_csv(tickers_file, dtype={"cik": "Int64", "sic": "Int32"})
-    securities, origin = _manual_securities(con)
-    df = build_securities(universe, securities, _ticker_changes(con), ranges)
-    opened, closed = merge_dim_security(con, with_sector_keys(con, df), as_of or dt.date.today())
+    securities, origin = _manual_securities(con, as_of)
+    df = build_securities(universe, securities, _ticker_changes(con, as_of), ranges,
+                          require_snapshot_attributes=as_of < dt.date.today())
+    opened, closed = merge_dim_security(con, with_sector_keys(con, df), as_of)
     no_sector = df[df.sector_name.isna()].ticker.tolist()
     if no_sector:
         print(f"  WARNING no sector for {no_sector}")
