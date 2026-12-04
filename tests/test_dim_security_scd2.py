@@ -226,6 +226,16 @@ class DimSecurityScd2Tests(unittest.TestCase):
                                          require_snapshot_attributes=True)
         self.assertEqual(result.iloc[0]["name"], "Apple historical snapshot")
 
+    def test_historical_snapshot_without_cik_loads(self):
+        # FDIC filers (FRCB/SRC FRC, SBNY) have no SEC CIK: a historical (daily DAG) load must not fail on them
+        banks = self.universe[self.universe.ticker.isin(["FRCB", "SBNY"])]
+        self.assertEqual(len(banks), 2)
+        result = self.m.build_securities(banks, self.securities, self.changes, self.ranges,
+                                         require_snapshot_attributes=True)
+        self.assertEqual(set(result.universe_ticker), {"FRCB", "SBNY"})
+        self.assertTrue(result.cik.isna().all())
+        self.assertTrue(all(sid.startswith("T") for sid in result.security_id))
+
     def test_historical_load_does_not_fall_back_to_current_seeds(self):
         with patch.object(self.m, "latest_snapshot", return_value=None):
             with self.assertRaisesRegex(ValueError, "historical securities snapshot unavailable"):

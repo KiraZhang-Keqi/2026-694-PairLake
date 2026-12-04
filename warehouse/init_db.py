@@ -174,8 +174,10 @@ def build_securities(universe, securities, changes, ranges, *, require_snapshot_
     for _, u in universe.iterrows():
         succ = by_successor.get(u.ticker)
         s = succ if succ is not None else by_ticker.get(u.ticker)
+        # a historical load needs the snapshot's name and a SIC that maps to a sector; CIK is optional: FDIC filers
+        # (FRCB, SBNY) have none and get security_id T<ticker>, as in a current load
         if require_snapshot_attributes and (
-            s is None or pd.isna(s.cik) or pd.isna(s.sic)
+            s is None or pd.isna(s.sic)
             or _sector(s.sic, ranges) is None or pd.isna(s["name"]) or not str(s["name"]).strip()
         ):
             incomplete.append(u.ticker)
@@ -205,7 +207,7 @@ def build_securities(universe, securities, changes, ranges, *, require_snapshot_
                 "universe_ticker": u.ticker,
             })
     if incomplete:
-        raise ValueError("historical security snapshot lacks CIK, name or mapped SIC for: "
+        raise ValueError("historical security snapshot lacks name or mapped SIC for: "
                          + ", ".join(sorted(incomplete)[:10]))
     df = pd.DataFrame(out)
     dup = df[df.duplicated(["security_id", "valid_from"], keep=False)]
