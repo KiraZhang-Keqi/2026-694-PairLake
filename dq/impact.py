@@ -8,6 +8,8 @@ For each scenario (variant = `before`, baseline_variant = `after`):
   1. issues = failing rows of meta.dq_check_results with a ticker, logged for the `before` variant (where the problem
      is left in) or variant-independent (raw checks, variant_id null); limited to the scenario's `checks` when it
      lists any. The same problem handled in `after` (action fix / quarantine) is that variant's own issue row.
+     A rerun of a job over the same window logs the same problem again: only the latest row per problem
+     (variant, dataset, check, ticker, date range) counts, so reruns do not multiply the impact.
   2. pairs  = every funnel row (fact_pair_funnel) of either variant whose pair contains the issue's ticker.
   3. window = formation window [formation_start, formation_end] -> stage_affected 'screening';
               else the test window of the default param set (fact_backtest_result) -> 'trading'.
@@ -34,6 +36,7 @@ DEFAULT_PARAM = "lb60_in2.0_out0.5"  # docs/contracts/curated.md
 IMPACT_COLS = ["issue_id", "variant_id", "baseline_variant_id", "pair_id", "ticker", "overlap_days", "stage_affected",
                "stage_before", "stage_after", "sharpe_before", "sharpe_after", "verdict_changed"]
 ISSUE_COLS = ["result_id", "variant_id", "check_name", "ticker", "date_from", "date_to"]
+ISSUE_KEY = ["variant_id", "dataset_id", "check_name", "ticker", "date_from", "date_to"]  # one problem
 
 
 def load_scenarios(path=SCENARIOS):
@@ -113,11 +116,22 @@ def compute(con, issues, before, after, checks=(), param_set_id=DEFAULT_PARAM):
     return df[IMPACT_COLS]
 
 
+def latest_per_issue(rows):
+    """One row per problem: the latest result (highest result_id) of each ISSUE_KEY. Reruns of a job over the same
+    window (a retry, a backfill run twice) log identical failing rows; without this each one is linked to the same
+    pairs again and the scenario's impact is counted twice. Null variant_id (raw checks) groups as one value."""
+    if rows.empty:
+        return rows.reindex(columns=ISSUE_COLS)
+    return (rows.sort_values("result_id").drop_duplicates(ISSUE_KEY, keep="last")
+            .sort_values("result_id")[ISSUE_COLS].reset_index(drop=True))
+
+
 def fetch_issues(meta_log):
+    cols = ISSUE_COLS + ["dataset_id"]
     with meta_log.connect().cursor() as cur:
-        cur.execute(f"""SELECT {', '.join(ISSUE_COLS)} FROM meta.dq_check_results
+        cur.execute(f"""SELECT {', '.join(cols)} FROM meta.dq_check_results
                         WHERE NOT passed AND ticker IS NOT NULL""")
-        return pd.DataFrame(cur.fetchall(), columns=ISSUE_COLS)
+        return latest_per_issue(pd.DataFrame(cur.fetchall(), columns=cols))
 
 
 def write(meta_log, df, before, after, run_id):
