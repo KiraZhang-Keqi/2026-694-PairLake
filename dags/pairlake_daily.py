@@ -282,7 +282,8 @@ with DAG(
             "--variant {{ params.variant }} "
             "--formation-start {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_start'] }} "
             "--formation-end {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_end'] }} "
-            "--sector-csv /opt/airflow/config/universe_milestone.csv "
+            # pairs on the 191 dev tickers (team decision); prices cover more, so those are left out
+            "--sector-csv /opt/airflow/config/universe_dev.csv --unmapped-ticker-policy permissive "
             "--run-id pairlake_daily.spark_pair_screening.{{ ds }}.{{ ti.try_number }} "
             "&& spark-submit /opt/airflow/spark_jobs/pair_cointegration.py "
             "--variant {{ params.variant }} "

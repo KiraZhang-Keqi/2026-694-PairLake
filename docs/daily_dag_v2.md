@@ -93,15 +93,16 @@ the final `pair_funnel` output by calling the existing
 `pair_variant_compare.finalize_funnel` logic; it does not duplicate its
 verdict rules.
 
-Weekly screening and manual variant runs use
-`config/universe_milestone.csv` for sector mappings. This covers the staged
-milestone snapshot rather than limiting mappings to the development universe;
-the standalone screening and variant commands use the same default and accept
-an explicit `--sector-csv` override. Screening still fails if a priced ticker
-has no valid mapping, reporting up to 20 unmapped tickers.
-For intentionally narrower sector files, the standalone screening and
-variant commands accept `--unmapped-ticker-policy permissive`; they warn and
-exclude unmapped tickers instead. Both commands default to `strict`.
+Weekly screening and manual variant runs screen pairs on the 191 dev tickers
+(`config/universe_dev.csv`, team decision 2026-12-04): about 7,500 same-sector
+pairs per variant instead of about 78,000 on the 1,200 milestone tickers, which
+peaked at 3.9 GiB of the scheduler's 4 GiB. Prices cover more tickers, so both
+DAGs pass `--unmapped-ticker-policy permissive`: priced tickers that are not in
+the sector file are left out with a warning. `init_warehouse` keeps
+`universe_milestone.csv`, because `dim_security` must cover every priced ticker.
+The standalone screening and variant commands still default to
+`config/universe_milestone.csv` and `strict` (fails if a priced ticker has no
+valid mapping, reporting up to 20 unmapped tickers).
 
 ## DuckDB price load window
 
