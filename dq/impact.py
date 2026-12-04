@@ -13,6 +13,8 @@ For each scenario (variant = `before`, baseline_variant = `after`):
   2. pairs  = every funnel row (fact_pair_funnel) of either variant whose pair contains the issue's ticker.
   3. window = formation window [formation_start, formation_end] -> stage_affected 'screening';
               else the test window of the default param set (fact_backtest_result) -> 'trading'.
+     A pair screened in several formation windows gets one row per window (formation_end), each compared with that
+     window's own backtest (the first test period after its formation end).
      overlap_days = NYSE trading days (dim_date) of the issue's date range inside that window; no overlap -> no row.
   4. stage_before / stage_after = stage_reached in variant / baseline ('not_in_universe' when the pair has no funnel
      row there, e.g. FRCB pairs in a survivors-only variant); sharpe_* = default param set.
@@ -34,7 +36,7 @@ SCENARIOS = ROOT / "config" / "scenarios.yml"
 DEFAULT_PARAM = "lb60_in2.0_out0.5"  # docs/contracts/curated.md
 
 IMPACT_COLS = ["issue_id", "variant_id", "baseline_variant_id", "pair_id", "ticker", "overlap_days", "stage_affected",
-               "stage_before", "stage_after", "sharpe_before", "sharpe_after", "verdict_changed"]
+               "stage_before", "stage_after", "sharpe_before", "sharpe_after", "verdict_changed", "formation_end"]
 ISSUE_COLS = ["result_id", "variant_id", "check_name", "ticker", "date_from", "date_to"]
 ISSUE_KEY = ["variant_id", "dataset_id", "check_name", "ticker", "date_from", "date_to"]  # one problem
 
@@ -87,7 +89,9 @@ def compute(con, issues, before, after, checks=(), param_set_id=DEFAULT_PARAM):
             FROM funnel GROUP BY ALL),
         win AS (
             SELECT p.*, (SELECT min(test_start) FROM bt WHERE bt.pair_id = p.pair_id AND bt.test_start > p.formation_end) AS test_start,
-                        (SELECT max(test_end)   FROM bt WHERE bt.pair_id = p.pair_id AND bt.test_start > p.formation_end) AS test_end,
+                        (SELECT max(test_end)   FROM bt WHERE bt.pair_id = p.pair_id AND bt.test_start = (
+                             SELECT min(x.test_start) FROM bt x WHERE x.pair_id = p.pair_id
+                                                                  AND x.test_start > p.formation_end)) AS test_end,
                    string_split(p.pair_id, ':') AS tickers
             FROM pairs p),
         hit AS (
@@ -97,7 +101,7 @@ def compute(con, issues, before, after, checks=(), param_set_id=DEFAULT_PARAM):
                    (SELECT count(*) FROM dim_date dd WHERE dd.is_trading_day AND w.test_start IS NOT NULL
                       AND dd.date BETWEEN greatest(i.date_from, w.test_start) AND least(i.date_to, w.test_end)) AS t_days
             FROM iss i JOIN win w ON list_contains(w.tickers, i.ticker))
-        SELECT h.issue_id, $before AS variant_id, $after AS baseline_variant_id, h.pair_id, h.ticker,
+        SELECT h.issue_id, $before AS variant_id, $after AS baseline_variant_id, h.pair_id, h.ticker, h.formation_end,
                CASE WHEN h.f_days > 0 THEN h.f_days ELSE h.t_days END AS overlap_days,
                CASE WHEN h.f_days > 0 THEN 'screening' ELSE 'trading' END AS stage_affected,
                coalesce(fb.stage_reached, 'not_in_universe') AS stage_before,
@@ -108,8 +112,14 @@ def compute(con, issues, before, after, checks=(), param_set_id=DEFAULT_PARAM):
         FROM hit h
         LEFT JOIN funnel fb ON fb.variant_id = $before AND fb.pair_id = h.pair_id AND fb.formation_end = h.formation_end
         LEFT JOIN funnel fa ON fa.variant_id = $after  AND fa.pair_id = h.pair_id AND fa.formation_end = h.formation_end
-        LEFT JOIN bt bb ON bb.variant_id = $before AND bb.pair_id = h.pair_id AND bb.test_start > h.formation_end
-        LEFT JOIN bt ba ON ba.variant_id = $after  AND ba.pair_id = h.pair_id AND ba.test_start > h.formation_end
+        -- the window's own backtest: the first test period after its formation end (a later window's backtest
+        -- also starts after it)
+        LEFT JOIN bt bb ON bb.variant_id = $before AND bb.pair_id = h.pair_id AND bb.test_start = (
+            SELECT min(x.test_start) FROM bt x WHERE x.variant_id = $before AND x.pair_id = h.pair_id
+                                                 AND x.test_start > h.formation_end)
+        LEFT JOIN bt ba ON ba.variant_id = $after  AND ba.pair_id = h.pair_id AND ba.test_start = (
+            SELECT min(x.test_start) FROM bt x WHERE x.variant_id = $after  AND x.pair_id = h.pair_id
+                                                 AND x.test_start > h.formation_end)
         WHERE h.f_days > 0 OR h.t_days > 0
         ORDER BY h.issue_id, h.pair_id""", {"before": before, "after": after, "param": param_set_id}).df()
     con.unregister("iss")
@@ -137,6 +147,8 @@ def fetch_issues(meta_log):
 def write(meta_log, df, before, after, run_id):
     from psycopg2.extras import execute_values
     with meta_log.connect().cursor() as cur:
+        # meta databases created before formation_end existed (warehouse/meta_ddl.sql adds it too)
+        cur.execute("ALTER TABLE meta.dq_issue_impact ADD COLUMN IF NOT EXISTS formation_end DATE")
         cur.execute("DELETE FROM meta.dq_issue_impact WHERE variant_id = %s AND baseline_variant_id = %s",
                     (before, after))
         if len(df):

@@ -300,7 +300,7 @@ A passing check writes **one** row (`passed = true`, ticker null). A failing che
 Default action by severity: `critical` → `block` or `quarantine`, `major` → `quarantine` or `fix`,
 `minor` → `warn`. The check defines its action; the variant's `dq_exclusions` can downgrade soft checks to `warn`.
 
-### `meta.dq_issue_impact` — one row per issue × affected pair × variant (#69)
+### `meta.dq_issue_impact` — one row per issue × affected pair × variant × formation window (#69)
 | Column | Type | Notes |
 |---|---|---|
 | `impact_id` | BIGSERIAL PK | |
@@ -315,9 +315,11 @@ Default action by severity: `critical` → `block` or `quarantine`, `major` → 
 | `sharpe_before`, `sharpe_after` | DOUBLE PRECISION | default `param_set_id` |
 | `verdict_changed` | BOOLEAN | `stage_before ≠ stage_after` or Sharpe changed sign |
 | `run_id` | TEXT FK | |
+| `formation_end` | DATE | the pair's formation window; its Sharpe values come from that window's own backtest (first test period after it). NULL in rows written before 2026-12-04 |
 
 Example (#69 DoD): the NVDA split on 2024-06-10 is one `price_jump` issue; impact has one row per NVDA
-pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
+pair of every formation window that covers the split (2023-06-01 → 2024-06-28 on the dev run), comparing
+`yf_raw_survivors` with `yf_splitadj_survivors`.
 
 ## Change log
 
@@ -330,3 +332,4 @@ pair, comparing `yf_raw_survivors` with `yf_splitadj_survivors`.
 | 2026-11-29 | Row-count requirement counted on the whole `fact_daily_price` table, no longer on one variant (one yfinance variant has ~853k rows in 2022–2024). Decided by Kira, approved by C (owner) |
 | 2026-11-29 | `fact_daily_price` has no PRIMARY KEY: its index took ~110 MiB of the 290 MiB file (course target ≈ 256 MB). The grain stays unique, enforced by `load_prices.py` (`unique_key` check, delete-then-insert per window). `apply_ddl` rebuilds older files once, in one transaction (2026-12-03: a stop mid-way no longer leaves an empty table). Decided by Kira, approved by C (owner) |
 | 2026-11-29 | `dim_security` SCD2 merge rules (#34): name / sector changes open a new version at the load's as-of date; `cik` / `delisted_on` are overwritten. No column changes |
+| 2026-12-04 | `meta.dq_issue_impact.formation_end` (DATE) added: a pair screened in several formation windows has one impact row per window. `dq/impact.py` adds the column to older databases (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`); `summary_issue_impact` carries it, the dashboard filters by window (#9) |

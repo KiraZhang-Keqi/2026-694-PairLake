@@ -36,7 +36,7 @@ CREATE OR REPLACE TABLE summary_issue_impact AS
 SELECT i.impact_id, i.issue_id, c.check_name, c.severity, c.action, c.dataset_id, c.variant_id AS issue_variant_id,
        c.date_from, c.date_to, c.detail, c.quarantine_path, c.run_id AS issue_run_id,
        i.variant_id, i.baseline_variant_id, i.pair_id, i.ticker, i.overlap_days, i.stage_affected,
-       i.stage_before, i.stage_after, i.sharpe_before, i.sharpe_after, i.verdict_changed
+       i.stage_before, i.stage_after, i.sharpe_before, i.sharpe_after, i.verdict_changed, i.formation_end
 FROM meta_dq_issue_impact i
 JOIN meta_dq_check_results c ON c.result_id = i.issue_id;
 
