@@ -113,10 +113,12 @@ Why 2022–2024: every variant covers the same years (Tiingo only has 2022–202
 Dropping columns does not help: DuckDB already compresses the repeated strings.
 
 **Measured after the reload:** 3,684,899 rows (the extra 188 are one daily DAG test day, 2026-11-24, in
-`yf_raw_survivors`), DuckDB file **290 MiB**. The table above leaves out the primary key `(variant_key, security_key,
-date_key)`, whose index adds about 110 MiB: the same rows without it take 177 MiB. So the warehouse is above the
-256 MB recommendation (not a graded limit) unless the primary key is dropped; `load_prices.py` already blocks duplicate
-keys before it writes. Open decision for the team.
+`yf_raw_survivors`). With the primary key `(variant_key, security_key, date_key)` the file was 290 MiB: the key's index
+alone took about 110 MiB. The key was dropped (2026-11-29, see the warehouse contract); the loader keeps the grain
+unique. **DuckDB file now: 177 MiB (186 MB)**, under the 256 MB target with room for the pair results.
+
+The ≥ 1 M rows are counted on the whole table, as the course asks (3.68 M); one yfinance variant alone has about
+853k (warehouse contract changelog, 2026-11-29).
 
 The lake is not cut: MinIO keeps 2020–2024 (raw and staging), so the warehouse can be reloaded with a longer window:
 
@@ -132,8 +134,12 @@ backfill and about 5 hours of Tiingo downloads. Instead, one person exports a sn
 
 ```bash
 make snapshot-export                                            # -> data/snapshots/pairlake.tar
+gh release download data-2026-11-29 -p pairlake.tar -D data/snapshots    # or from the repo's Releases page
 make snapshot-restore FILE=data/snapshots/pairlake.tar          # add ARGS=--force to replace existing data
 ```
+
+The current snapshot is attached to the GitHub release `data-2026-11-29` (private repo; release files are not in git,
+so the "never commit data" rule holds). A new export goes into a new release.
 
 The snapshot holds all of `raw/` and `quarantine/raw/`, `processed/` and `quarantine/staging/` from 2022-01-01, and a
 compacted copy of the DuckDB file ([warehouse/snapshot.py](../warehouse/snapshot.py)); on 2026-11-29 that was 11,650 objects and a 728 MiB
