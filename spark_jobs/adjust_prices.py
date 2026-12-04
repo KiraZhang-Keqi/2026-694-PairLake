@@ -23,6 +23,10 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
                     Reviewed as `real_move` in config/price_jump_reviews.csv (#54): kept, warn, reason confirmed_move.
                     After a quarantined jump the next real row has ret_1d null: the move must not reappear there.
                     Split that day (raw profile): warn, reason split_not_adjusted.
+5b. corporate_action every split / spin-off day (raw/corporate_actions) not already logged as a price_jump: one issue
+                    per (ticker, day). fix when split_adjust (the adjustment of step 4 is the fix), warn when not.
+                    Without it a spin-off (EXC -> CEG 2022-02-02: -26 % unadjusted) is adjusted silently: below the
+                    40 % jump threshold, so no issue links its pairs to the adjustment.
 6. gap_policy       ffill_<n>: missing trading days in runs of <= n get a filled row (previous close, volume 0,
                     is_filled, ret_1d 0). ret_1d is recomputed afterwards.
 7. final checks     not_null (block), unique_key(ticker, trade_date) (block), high_low_consistent (warn).
@@ -80,6 +84,32 @@ class ConfirmedMove(PriceJump):
 
     def describe(self):
         return {**super().describe(), "split_on_day": False, "reason": "confirmed_move"}
+
+
+class CorporateAction(Check):
+    """Split or spin-off day (split_on_day) whose return did not trip the price-jump threshold: records the adjustment
+    (spin-offs and small splits move the unadjusted price < 40 %, so nothing else logs them)."""
+
+    name = "corporate_action"
+    issue_per_row = True
+
+    def __init__(self, threshold, **kw):
+        super().__init__(**kw)
+        self.threshold = threshold
+
+    def failed_spark(self, df):
+        big = F.coalesce(F.abs(F.col("ret_1d")) > self.threshold, F.lit(False))
+        return df.where(F.coalesce(F.col("split_on_day"), F.lit(False)) & ~big)
+
+    def fix(self, df):
+        return df  # the adjustment (step 4) already happened; this check records it
+
+    def describe(self):
+        return {"threshold": self.threshold, "reason": "adjusted" if self.action == "fix" else "not_adjusted"}
+
+    def spark_reason(self):
+        return F.format_string("split/spin-off day, split_factor %.4f, ret_1d %+.4f",
+                               F.col("split_factor"), F.coalesce(F.col("ret_1d"), F.lit(float("nan"))))
 
 
 class UniverseFilter(Check):
@@ -323,7 +353,9 @@ def main(argv=None):
         else:
             win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="_exempt", severity="major", action=soft),
                                              ConfirmedMove(JUMP, severity="minor", action="warn"),
-                                             SplitDayJump(JUMP, severity="major", action="warn")],
+                                             SplitDayJump(JUMP, severity="major", action="warn"),
+                                             CorporateAction(JUMP, severity="major",
+                                                             action="fix" if variant["split_adjust"] else "warn")],
                                        run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine,
                                        window=clear)
         summary["results"] += s_jump["results"]

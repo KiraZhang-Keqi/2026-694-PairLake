@@ -151,6 +151,11 @@ row written to `processed/flags/big_moves/variant_id=<id>/` and logged (severity
 when `dq_exclusions` is on, `warn` otherwise). Jumps that coincide with a split are expected in the raw
 profile and logged as `warn` with `reason = split_not_adjusted`.
 
+`corporate_action` — every split or spin-off day (`raw/corporate_actions`) that did not trip the 40 % threshold, one
+issue row per `(ticker, trade_date)`: `fix` when the profile adjusts splits (the adjustment is the fix), `warn` in the
+raw profile. Spin-offs move the unadjusted price by less than 40 % (EXC → CEG on 2022-02-02: −26 %), so without this
+check they are adjusted without a logged issue and no pair is linked to them.
+
 **Reviewed jumps (#54).** `config/price_jump_reviews.csv` (written by `experiments/split_detection/classify.py`, editable
 by hand) holds one verdict per `(ticker, trade_date)`: `real_move`, `data_error`, `missing_split` or `unconfirmed`. A
 `real_move` (a second source shows the same return and no split) is kept in every profile and logged as `warn` with
@@ -227,6 +232,7 @@ partitions it produced (same idempotency rule as the output). Rows with a null `
 | `unique_key(variant_id, ticker, trade_date)` | hard | major | fix (keep latest `ingested_at`) |
 | `high_low_consistent` (`low ≤ open, close ≤ high`) | soft | minor | warn |
 | `price_jump` (no split that day; one issue row per `(ticker, trade_date)`) | soft | major | quarantine / warn |
+| `corporate_action` (split / spin-off day below the jump threshold; one issue row per `(ticker, trade_date)`) | soft | major | fix (adjusted profiles) / warn (raw) |
 | `missing_days_pct < threshold` | soft | major | warn + fill per `gap_policy` |
 | `after_delist` (`pit` only) | soft | major | quarantine |
 
@@ -246,3 +252,4 @@ partitions it produced (same idempotency rule as the output). Rows with a null `
 | 2026-10-20 | Approved by A/B (Kira). Added [Jobs](#jobs) (clean → adjust, internal `processed/prices_clean/`); `not_null` covers every non-null output column; universe filter matches `successor_ticker`, survivors drop is logged not quarantined, `security_unknown`; quarantine and big-moves `dt` = `trade_date` (idempotent re-runs); calendar has one row per calendar day; note that ticker mapping is a no-op on yfinance. |
 | 2026-11-24 | #30 fixes: `schema_matches` runs on the raw columns; new `not_null_key`; `price_jump` logs one issue per `(ticker, trade_date)`; `ffill_<n>` runs also rewrite the `n` trading days before `start`; stale partitions of the window are removed; job 0/3 file name corrected to `trading_calendar.py`. |
 | 2026-11-25 | Sixth variant `tiingo_clean_pit`: delisted names yfinance lost, without mixing sources in one variant (handoff question 4). |
+| 2026-12-04 | New check `corporate_action` (#25): split / spin-off days below the 40 % jump threshold are logged (fix when adjusted, warn in the raw profile); the split scenario (`config/scenarios.yml`) includes it. No column changes. |
