@@ -1,136 +1,136 @@
-# 694DM-Project: PairLake
+# PairLake
 
-Local, zero-cost data platform for daily stock data that shows **how data problems change
-trading conclusions — and catches them automatically**. Pairs trading is the test workload:
-the same pairs are screened and backtested on several versions of the data (raw vs. cleaned,
-survivors-only vs. incl. delisted, yfinance vs. Stooq), and every data-quality issue is
-linked to the conclusions it affected.
+PairLake is a local data platform for investigating how financial data quality
+can change pairs-trading conclusions. It compares results across price sources,
+cleaning rules, and universe definitions, while recording data-quality checks
+and their potential impact on pairs. It is a research project, not investment
+advice.
 
-Stack (all in Docker): PostgreSQL · MinIO (S3-compatible lake) · Airflow ·
-PySpark · DuckDB · FastAPI dashboard
-
-Project map, scenarios and owners: [Architecture Map.md](Architecture%20Map.md)
-
-## Architecture
+## Architecture and workflow
 
 ```text
-Sources -> MinIO raw -> Spark staging -> pair screening / signals / backtests
-                            |                    |
-                            v                    v
-                     DQ + metadata       DuckDB facts + summaries -> dashboard
-                            \--------------------^
-                  Airflow orchestrates the full pipeline
+yfinance / Tiingo prices + securities / corporate actions
+                        |
+                        v
+                 MinIO raw lake
+                        |
+              validation + PySpark
+                        v
+          processed prices by data variant
+                        |
+              screening + cointegration
+              signals + backtesting
+                        v
+         curated data -> DuckDB facts and summaries -> dashboard
+                        ^
+ PostgreSQL metadata ---+  runs, checks, variants and issue impacts
+
+ Airflow orchestrates ingestion, transformations and analysis.
 ```
 
-The demo below is a separate synthetic-data path: Python generates prices and
-calculated pair results, then uses the warehouse loader and summary code.
-It does **not** execute the Airflow/Spark DAG or download market data.
+Ingestion collects prices from yfinance or Tiingo, SEC and manual security
+records, ticker changes, and corporate actions. Spark cleans and adjusts prices
+in the MinIO lake; variants define the source, cleaning profile, and
+survivors-only or point-in-time treatment. Pair jobs screen candidates, test
+cointegration, generate signals, and backtest them.
+
+Checks can block, quarantine, fix, or warn, depending on the check and variant.
+PostgreSQL stores pipeline and data-quality metadata; DuckDB stores price and
+pair facts and dashboard summaries. Issue-impact records associate quality
+issues with affected pairs and differences between variants, not necessarily
+proof of causation.
+
+The `pairlake_daily` DAG runs a selected variant, with weekly screening and
+daily analysis when the required history and formation window are available.
+The manual `pairlake_variants` DAG runs analytics for registered variants on
+specified windows. The daily position carry-forward policy is not fully wired
+up, and full real-data end-to-end validation remains outstanding; see
+[Daily DAG v2](docs/daily_dag_v2.md) for limitations and prerequisites.
+
+## Start the full stack
+
+Prerequisites: Docker Desktop with Docker Compose and at least 8 GB of memory
+allocated to Docker, Git, and `make`. On Windows, use WSL2 with Docker Desktop
+integration. Run the following from the repository root:
+
+```bash
+test -f infra/.env || cp infra/.env.example infra/.env
+```
+
+Configure `infra/.env` for your environment before starting. SEC access uses a
+user agent with a contact email, or locally downloaded SEC files; Tiingo
+requires an API key. See [data sources](docs/sources.md) for source limitations
+and access.
+The example credentials are for local development; do not commit `.env`.
+
+```bash
+make up
+```
+
+Once the services are ready, initialize metadata and run the health checks:
+
+```bash
+make meta
+make check
+```
+
+`make up` builds and starts the Compose services; `make meta` initializes or
+upgrades the PostgreSQL metadata schema and registers datasets. See
+[setup instructions](docs/setup.md) for configuration and troubleshooting.
+The setup document's Streamlit reference is outdated: the current dashboard
+uses FastAPI and a static web frontend.
+
+Open the **dashboard** at [localhost:8501](http://localhost:8501/) and the
+**Airflow UI** at [localhost:8080](http://localhost:8080/). For
+dashboard-specific instructions, see [dashboard/README.md](dashboard/README.md).
+Starting the stack does not itself guarantee populated analytics: real-data
+runs need the appropriate source access, staged history, and formation/test
+windows. After analytics results have been generated and loaded and impacts
+computed, `make summaries` refreshes the dashboard summary tables; it does not
+run the underlying real-data pair-analysis pipeline. See
+[Daily DAG v2](docs/daily_dag_v2.md).
 
 ## Synthetic demo
 
-Install Docker Desktop (with Docker Compose) and `make`. On Windows, run from
-WSL2 with Docker Desktop integration enabled. From the repository root:
+For an isolated demonstration, run:
 
 ```bash
 make demo
 ```
 
-The first run builds container images; later runs regenerate the data. Open
-[the hero comparison](http://localhost:8502/#/stories/hero). All prices,
-faults and results are **synthetic**, not investment evidence. The demo uses
-the existing mock-data screening parameters, not the production Spark pipeline.
+Open the [synthetic hero comparison](http://localhost:8502/#/stories/hero).
+This generates synthetic prices and mock pair results, then uses the warehouse
+loader and summary code. It does **not** download market data or run the
+Airflow/Spark pipeline. The demo uses a separate Compose project and DuckDB
+volume; rerunning it replaces its dedicated demo database.
 
-The runner injects the configured AVGO price spike from
-[`demo/faults.yml`](demo/faults.yml) into the synthetic yfinance prices used
-by the uncleaned variants. Clean variants use the known pristine synthetic
-price; this is a controlled comparison, not a claim that the real DQ pipeline
-detected or repaired the spike. Other simulated split, gap, ticker and
-delisting effects come from the existing mock-data generator. The hero preset
-compares `yf_raw_survivors` with `yf_clean_pit`; other presets are defined in
-[`config/scenarios.yml`](config/scenarios.yml). The issue-impact links show
-exposure and observed differences, not proof that the injected spike alone
-caused every difference between variants.
+The configured [synthetic fault](demo/faults.yml) injects a price spike into
+the uncleaned yfinance variants; clean variants use the known pristine
+synthetic price.
+This controlled comparison does not demonstrate that the real DQ pipeline
+detected or repaired the spike. Demo results are not investment evidence.
 
-The synthetic generator uses seed 695 and covers 18 tickers from 2019 through
-2024. Its presets
-illustrate splits, ticker changes, missing days, survivorship and source
-disagreement; `hero` combines the naive and cleaned point-in-time variants.
-Only the configured injected spike is recorded as a demo issue; the other
-simulated effects are not independently detected by this runner. The injected
-spike has its own check name, separate from split checks, and is logged only
-for variants that contain it. Impact links are limited to verdict flips that
-disappear in the same variant without the injection; price and return changes
-that do not cause a new verdict flip are still visible in the comparison.
+## Repository structure
 
-The generated dataset is retained in the demo database as
-`demo_synthetic_prices`: one row per canonical ticker and date, with
-`source_ticker` (including historical FB and FRC aliases), pristine
-`pristine_adj_close`, and `injected_adj_close`. These are synthetic inputs
-before the mock variant transformations, not downloaded prices. The table is
-regenerated with the same seed and faults on each run. To inspect it after
-`make demo`:
-
-```bash
-PAIRLAKE_ENV_FILE=.env.example docker compose --env-file infra/.env.example -f infra/docker-compose.yml -p pairlake-issue60-demo exec demo-dashboard python -c "import duckdb; c=duckdb.connect('/opt/warehouse/issue60-demo.duckdb', read_only=True); print(c.execute('SELECT * FROM demo_synthetic_prices LIMIT 5').df())"
-```
-
-The dashboard explicitly reads `issue60-demo.duckdb` from a dedicated Docker
-volume in the `pairlake-issue60-demo` Compose project. It never uses the
-shared `pairlake.duckdb` warehouse or shared MinIO/Postgres data. Re-running
-replaces only the dedicated demo database. To stop the demo while retaining
-its data:
-
-```bash
-PAIRLAKE_ENV_FILE=.env.example docker compose --env-file infra/.env.example -f infra/docker-compose.yml -p pairlake-issue60-demo --profile demo down
-```
-
-If port 8502 is occupied, free it before starting the demo. The full stack and
-demo can otherwise run independently.
-
-## Full stack setup
-
-```bash
-make up        # first run builds the Airflow image (~10 min)
-make check     # should print 4 x OK
-```
-Full instructions: [docs/setup.md](docs/setup.md)
-
-## Repo layout
-| Folder | Contents |
+| Path | Purpose |
 |---|---|
-| `prototype/` | Notebook prototype and findings (#66) |
-| `config/` | Ticker universes, SIC → sector map, data variants (`variants.yml`) |
-| `demo/` | Synthetic demo fault configuration and isolated database runner |
-| `ingestion/` | Download prices (two sources), tickers incl. delisted, splits/dividends into the raw layer |
-| `dags/` | Airflow DAGs (daily pipeline, variant fan-out) |
-| `spark_jobs/` | PySpark transforms (`common/spark.py` builds the SparkSession) |
-| `dq/` | Data-quality checks, actions, impact logging, fault injection (`inject.py`) |
-| `warehouse/` | DuckDB / PostgreSQL DDL and loaders |
-| `dashboard/` | Streamlit app: issue inspector, pair audit trail, before/after comparison |
-| `experiments/scenarios/` | Platform-value scenarios (one folder each) |
-| `experiments/` | Benchmarks and design experiments |
-| `docs/contracts/` | Schema contract at every layer handoff |
-| `infra/` | docker-compose, Dockerfiles, `.env.example`, health check scripts |
+| [`config/`](config/) | Universes, sector mappings, data variants, and scenario presets |
+| [`ingestion/`](ingestion/) | Price, securities, corporate-action, and backfill ingestion |
+| [`dags/`](dags/) | Airflow daily, variant, and other workflow DAGs |
+| [`spark_jobs/`](spark_jobs/) | Price transformations, pair screening, signals, and backtests |
+| [`dq/`](dq/) | Data-quality checks, metadata logging, impact analysis, and fault injection |
+| [`warehouse/`](warehouse/) | DuckDB schemas, loaders and summaries; PostgreSQL metadata schema |
+| [`dashboard/`](dashboard/) | FastAPI API and static JavaScript/Vega-Lite frontend |
+| [`demo/`](demo/) | Isolated synthetic demo generator and fault configuration |
+| [`infra/`](infra/) | Docker Compose, images, environment template, and health checks |
+| [`docs/`](docs/) | Setup, contracts, pipeline design, and operational guides |
+| [`experiments/`](experiments/) | Benchmarks and data-quality scenarios |
+| [`prototype/`](prototype/) | Initial notebook and findings |
+| [`tests/`](tests/) | Pipeline, warehouse, and data-quality tests |
 
-Workflow rules: [CONTRIBUTING.md](CONTRIBUTING.md)
+## More information
 
-Raw + staging layers for the DAG, warehouse and pairs owners: [docs/handoffs/raw_staging.md](docs/handoffs/raw_staging.md)
-(data sources: [docs/sources.md](docs/sources.md), variants: [docs/variants.md](docs/variants.md))
-
-## Failure-handling demo
-
-The fault injector writes copies; use a disposable Parquet input and a different,
-unused output path. For example, with `/tmp/raw.parquet` inside the Airflow
-scheduler container:
-
-```bash
-docker compose -f infra/docker-compose.yml exec -T airflow-scheduler \
-  python -m dq.inject price_x100 \
-  --input /tmp/raw.parquet --output /tmp/price-x100.parquet \
-  --ticker NVDA --date 2024-06-10
-```
-
-See [docs/failure_handling.md](docs/failure_handling.md) for all scenarios,
-detection actions, and the limits of the existing validation evidence.
-
-Issue board is generated from `pairlake_issues.py` — see the docstring at the top of that file.
+- [Data variants](docs/variants.md) and [raw/staging handoff](docs/handoffs/raw_staging.md)
+- [Data contracts](docs/contracts/README.md) and [data-quality framework](dq/README.md)
+- [Failure handling](docs/failure_handling.md)
+- [Contributing](CONTRIBUTING.md) and [project architecture map](Architecture%20Map.md)
