@@ -61,6 +61,7 @@ def raw_rows():
         if day not in (D(2024, 6, 6), D(2024, 6, 7)):
             add("GAP2", day, 20.0 + i / 10)                  # 2 missing days: stay missing
         add("SPLT", day, 50.0 + i / 10)                      # 2:1 on 06-07, served split-adjusted
+        add("SPIN", day, 60.0 + i / 10)                      # spin-off on 06-07 (yfinance: split 1.25), -20 % unadjusted
         add("JUMP", day, {3: 45.0, 7: 90.0}.get(i, 30.0))    # +50 % on 06-06, +200 % on 06-12 (and back)
         add("REAL", day, 10.0 if i < 4 else 16.0)            # +60 % on 06-07, reviewed as a real move
         add("DEAD", day, 5.0 + i / 10)                       # delisted 06-11
@@ -86,7 +87,8 @@ def build_lake(lake):
     put(lake, "raw/prices/source=yfinance/dt=2024-07-01", pd.DataFrame(raw_rows()), SCHEMA)
     ts = pa.timestamp("us", tz="UTC")
     put(lake, "raw/corporate_actions/source=yfinance/dt=2024-07-01",
-        pd.DataFrame([dict(ticker="SPLT", ex_date=D(2024, 6, 7), action_type="split", value=2.0, ingested_at=AT)]),
+        pd.DataFrame([dict(ticker="SPLT", ex_date=D(2024, 6, 7), action_type="split", value=2.0, ingested_at=AT),
+                      dict(ticker="SPIN", ex_date=D(2024, 6, 7), action_type="split", value=1.25, ingested_at=AT)]),
         pa.schema([("ticker", pa.string()), ("ex_date", pa.date32()), ("action_type", pa.string()),
                    ("value", pa.float64()), ("ingested_at", ts)]))
     put(lake, "raw/securities/source=manual/dt=2024-07-01",
@@ -191,6 +193,13 @@ def full(lake):
     assert list(nx.index) == DAYS and "OLDX" not in px.index.get_level_values(0)
     assert set(nx.loc[old_days, "source_ticker"]) == {"OLDX"} and nx.ret_1d.abs().max() < 0.01  # no break at the rename
 
+    # corporate_action: every split / spin-off day of an adjusting profile is recorded as fixed (#25)
+    ca = [c for c in rec.checks if c["check_name"] == "corporate_action" and not c["passed"]]
+    assert sorted((c["ticker"], c["date_from"], c["action"]) for c in ca) == \
+        [("SPIN", D(2024, 6, 7), "fix"), ("SPLT", D(2024, 6, 7), "fix")], ca
+    assert px.loc["SPIN"].ret_1d.abs().max() < 0.01
+    print("corporate_action OK (adjusted profile: split and spin-off logged as fix)")
+
     # raw profile: NVDA-style fake drop stays in, logged once as split_not_adjusted
     with patched(lake, Recorder()) as rec:
         assert both(*window, vid="yf_raw_survivors") == (0, 0), rec.runs
@@ -198,6 +207,11 @@ def full(lake):
     assert r.loc[("SPLT", D(2024, 6, 7)), "ret_1d"] < -0.45
     split = [c for c in rec.checks if (c.get("detail") or {}).get("reason") == "split_not_adjusted" and not c["passed"]]
     assert [(c["ticker"], c["date_from"]) for c in split] == [("SPLT", D(2024, 6, 7))]
+    # the spin-off moves the unadjusted price < 40 %: no price_jump, so corporate_action is its only issue (warn);
+    # the 2:1 split is already a price_jump and is not logged twice
+    assert -0.25 < r.loc[("SPIN", D(2024, 6, 7)), "ret_1d"] < -0.15
+    ca = [c for c in rec.checks if c["check_name"] == "corporate_action" and not c["passed"]]
+    assert [(c["ticker"], c["date_from"], c["action"]) for c in ca] == [("SPIN", D(2024, 6, 7), "warn")], ca
 
     # ticker change, mapping off: two separate histories, same issue logged with action warn
     tc = [c for c in rec.checks if c["check_name"] == "ticker_change" and not c["passed"]]
