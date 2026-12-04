@@ -40,7 +40,10 @@ SELECT i.impact_id, i.issue_id, c.check_name, c.severity, c.action, c.dataset_id
 FROM meta_dq_issue_impact i
 JOIN meta_dq_check_results c ON c.result_id = i.issue_id;
 
--- one row per failing check row (= issue) with its pair impact (issue inspector #48 when meta is not reachable)
+-- one row per DQ problem with its pair impact (issue inspector #48 when meta is not reachable). A problem is
+-- (variant, dataset, check, ticker, date range); reruns log it again (the daily DAG re-checks a trailing window), so
+-- only its latest failing row is kept: the same rule and the same issue_id as dq/impact.py (#69).
+-- meta.dq_check_results keeps every row (run history).
 CREATE OR REPLACE TABLE summary_issue_list AS
 SELECT c.result_id AS issue_id, c.run_id, c.variant_id, c.dataset_id,
        CASE split_part(c.dataset_id, '.', 1) WHEN 'wh' THEN 'warehouse' ELSE split_part(c.dataset_id, '.', 1) END AS layer,
@@ -52,7 +55,9 @@ LEFT JOIN meta_pipeline_runs r USING (run_id)
 LEFT JOIN (SELECT issue_id, count(DISTINCT pair_id) AS affected_pairs,
                   count(DISTINCT pair_id) FILTER (WHERE verdict_changed) AS verdict_changes
            FROM meta_dq_issue_impact GROUP BY issue_id) im ON im.issue_id = c.result_id
-WHERE NOT c.passed;
+WHERE NOT c.passed
+QUALIFY row_number() OVER (PARTITION BY c.variant_id, c.dataset_id, c.check_name, c.ticker, c.date_from, c.date_to
+                           ORDER BY c.result_id DESC) = 1;
 
 -- pair timeline: DQ issues on either ticker, screening decision and backtest per variant (audit trail #47)
 CREATE OR REPLACE TABLE summary_pair_audit AS
