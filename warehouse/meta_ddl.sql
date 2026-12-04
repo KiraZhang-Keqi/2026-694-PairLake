@@ -84,8 +84,11 @@ CREATE TABLE IF NOT EXISTS meta.dq_issue_impact (
     sharpe_before        DOUBLE PRECISION,
     sharpe_after         DOUBLE PRECISION,
     verdict_changed      BOOLEAN,
-    run_id               TEXT REFERENCES meta.pipeline_runs (run_id)
+    run_id               TEXT REFERENCES meta.pipeline_runs (run_id),
+    formation_end        DATE   -- the pair's formation window (one pair can be screened in several windows)
 );
+-- databases created before the column existed
+ALTER TABLE meta.dq_issue_impact ADD COLUMN IF NOT EXISTS formation_end DATE;
 
 -- lookups used by the dashboard (#48) and impact (#69)
 CREATE INDEX IF NOT EXISTS ix_runs_variant_task ON meta.pipeline_runs (variant_id, task_id, started_at DESC);
