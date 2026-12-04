@@ -9,7 +9,7 @@ does not establish the value; it is not a default or an estimate.
 
 | Resource | Evidence | What is known |
 |---|---|---|
-| Spark master | [Spark session builder](../spark_jobs/common/spark.py) | `SPARK_MASTER`, default `local[*]`; effective value for historical runs is unknown unless recorded |
+| Spark master | [Spark session builder](../spark_jobs/common/spark.py) | `SPARK_MASTER`, default `local[*]` in code; the Airflow containers set `local[4]` (`infra/docker-compose.yml`, override in `infra/.env`); effective value for historical runs is unknown unless recorded |
 | Spark driver memory | [Spark session builder](../spark_jobs/common/spark.py) | `SPARK_DRIVER_MEMORY`, default `2g`; the inspected local environment sets `2g`. Historical effective values are unknown unless recorded |
 | Spark executor memory | [Spark session builder](../spark_jobs/common/spark.py) | Not set by the shared builder; effective value is unknown |
 | Spark shuffle partitions | [Spark session builder](../spark_jobs/common/spark.py) | Not set by the shared builder; effective value is unknown. Several tests explicitly set `2`, which is not evidence for experiment runs |
