@@ -99,6 +99,9 @@ milestone snapshot rather than limiting mappings to the development universe;
 the standalone screening and variant commands use the same default and accept
 an explicit `--sector-csv` override. Screening still fails if a priced ticker
 has no valid mapping, reporting up to 20 unmapped tickers.
+For intentionally narrower sector files, the standalone screening and
+variant commands accept `--unmapped-ticker-policy permissive`; they warn and
+exclude unmapped tickers instead. Both commands default to `strict`.
 
 ## DuckDB price load window
 

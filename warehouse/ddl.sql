@@ -71,8 +71,9 @@ CREATE TABLE IF NOT EXISTS fact_daily_price (    -- processed/prices/ (#33)
     split_factor    DOUBLE,
     ret_1d          DOUBLE,
     is_filled       BOOLEAN NOT NULL,
-    run_id          VARCHAR NOT NULL,
-    PRIMARY KEY (variant_key, security_key, date_key)
+    run_id          VARCHAR NOT NULL
+    -- unique (variant_key, security_key, date_key), enforced by warehouse/load_prices.py (unique_key check,
+    -- delete-then-insert per window). No PRIMARY KEY: its index cost ~110 MiB of a 290 MiB file (256 MB target).
 );
 
 CREATE TABLE IF NOT EXISTS fact_pair_funnel (    -- curated/pair_funnel/ (#44)

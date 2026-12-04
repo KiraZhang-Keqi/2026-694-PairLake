@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import hashlib
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -46,7 +47,7 @@ def validate_windows(formation_start, formation_end, test_start, test_end):
 def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
                 formation_end, test_start, test_end, corr_threshold=0.8,
                 min_observations=250, coint_threshold=0.05,
-                warmup_from_formation=False):
+                warmup_from_formation=False, unmapped_ticker_policy="strict"):
     """Return final funnel, stats, full-grid signals, backtests for one variant.
 
     Empty stages have explicit schemas. Returned frames are disk-persisted;
@@ -62,58 +63,48 @@ def run_variant(prices, sectors, *, variant_id, run_id, formation_start,
 
     validate_windows(formation_start, formation_end, test_start, test_end)
     spark = prices.sparkSession
-    cached = []
-    completed = False
 
-    def materialize(frame):
-        cached.append(frame)
+    def materialize(frame, cleanup):
+        cleanup.callback(frame.unpersist, blocking=True)
         frame.persist(StorageLevel.DISK_ONLY)
         frame.count()
         return frame
 
-    def release(frame):
-        frame.unpersist(blocking=True)
-        cached[:] = [item for item in cached if item is not frame]
-
-    try:
-        funnel, _ = screen_pairs(
-            prices, sectors, variant_id=variant_id, run_id=run_id,
-            formation_start=formation_start, formation_end=formation_end,
-            corr_threshold=corr_threshold, min_observations=min_observations,
-            coint_threshold=coint_threshold)
-        funnel = materialize(funnel)
-        candidates = funnel.filter(F.col("reject_reason").isNull())
-        if candidates.limit(1).count():
-            updated, stats = run_cointegration(prices, funnel, candidates,
-                                               variant_id=variant_id,
-                                               min_observations=min_observations)
-        else:
-            updated = funnel.withColumn("coint_pvalue", F.lit(None).cast("double"))
-            stats = spark.createDataFrame([], RESULT_SCHEMA)
-        stats = materialize(stats)
-        updated = materialize(updated)
-        release(funnel)
-        if stats.limit(1).count():
-            signals = run_signals(prices, stats, variant_id=variant_id,
-                                  test_start=test_start, test_end=test_end,
-                                  params=PARAM_GRID,
-                                  warmup_start=formation_start if warmup_from_formation else None)
-            signals = materialize(signals)
-            backtests = run_backtest(signals, stats, variant_id=variant_id,
-                                     test_start=test_start, test_end=test_end,
-                                     params=PARAM_GRID)
-        else:
-            signals = materialize(spark.createDataFrame([], SIGNALS_SCHEMA))
-            backtests = spark.createDataFrame([], BACKTEST_SCHEMA)
-        backtests = materialize(backtests)
-        final = materialize(finalize_funnel(updated, signals, backtests))
-        release(updated)
-        completed = True
+    with ExitStack() as outputs:
+        with ExitStack() as intermediates:
+            funnel, _ = screen_pairs(
+                prices, sectors, variant_id=variant_id, run_id=run_id,
+                formation_start=formation_start, formation_end=formation_end,
+                corr_threshold=corr_threshold, min_observations=min_observations,
+                coint_threshold=coint_threshold,
+                unmapped_ticker_policy=unmapped_ticker_policy)
+            funnel = materialize(funnel, intermediates)
+            candidates = funnel.filter(F.col("reject_reason").isNull())
+            if candidates.limit(1).count():
+                updated, stats = run_cointegration(prices, funnel, candidates,
+                                                   variant_id=variant_id,
+                                                   min_observations=min_observations)
+            else:
+                updated = funnel.withColumn("coint_pvalue", F.lit(None).cast("double"))
+                stats = spark.createDataFrame([], RESULT_SCHEMA)
+            stats = materialize(stats, outputs)
+            updated = materialize(updated, intermediates)
+            if stats.limit(1).count():
+                signals = run_signals(prices, stats, variant_id=variant_id,
+                                      test_start=test_start, test_end=test_end,
+                                      params=PARAM_GRID,
+                                      warmup_start=formation_start if warmup_from_formation else None)
+                signals = materialize(signals, outputs)
+                backtests = run_backtest(signals, stats, variant_id=variant_id,
+                                         test_start=test_start, test_end=test_end,
+                                         params=PARAM_GRID)
+            else:
+                signals = materialize(spark.createDataFrame([], SIGNALS_SCHEMA), outputs)
+                backtests = spark.createDataFrame([], BACKTEST_SCHEMA)
+            backtests = materialize(backtests, outputs)
+            final = materialize(finalize_funnel(updated, signals, backtests), outputs)
+        outputs.pop_all()
         return final, stats, signals, backtests
-    finally:
-        if not completed:
-            for frame in reversed(cached):
-                frame.unpersist(blocking=True)
 
 
 def main(argv=None):
@@ -131,6 +122,8 @@ def main(argv=None):
     p.add_argument("--coint-threshold", type=float, default=0.05)
     p.add_argument("--min-observations", type=int, default=250)
     p.add_argument("--sector-csv", default="config/universe_milestone.csv")
+    p.add_argument("--unmapped-ticker-policy", choices=("strict", "permissive"),
+                   default="strict")
     p.add_argument("--prices-root", default="s3a://lake/processed/prices")
     p.add_argument("--curated-root", default="s3a://lake/curated")
     p.add_argument("--comparison-output")
@@ -177,10 +170,13 @@ def main(argv=None):
                 formation_end=args.formation_end,
                 test_start=args.test_start, test_end=args.test_end,
                 warmup_from_formation=args.warmup_from_formation,
+                unmapped_ticker_policy=args.unmapped_ticker_policy,
                 corr_threshold=args.corr_threshold,
                 min_observations=args.min_observations,
                 coint_threshold=args.coint_threshold)
-            try:
+            with ExitStack() as output_cleanup:
+                for df in (final, stats, signals, backtests):
+                    output_cleanup.callback(df.unpersist, blocking=True)
                 for label, df in (("pair_funnel", final), ("pair_stats", stats),
                                   ("signals", signals), ("backtest", backtests)):
                     start, end = ((args.formation_start, args.formation_end)
@@ -189,9 +185,6 @@ def main(argv=None):
                     write_window(
                         df, root, label, variant, start, end,
                         suffix="grid" if label in ("signals", "backtest") else None)
-            finally:
-                for df in (final, stats, signals, backtests):
-                    df.unpersist(blocking=True)
             frames.append(variant)
             print(f"variant={variant} finished gold pair outputs")
 

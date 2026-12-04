@@ -9,6 +9,7 @@ Every job:
 """
 import argparse
 import datetime as dt
+import os
 import traceback
 
 from dq import meta_log
@@ -16,7 +17,13 @@ from dq.runner import DQBlocked
 from dq.variants import get_variant
 from spark_jobs.common.partitions import clear_stale_partitions, days_in
 
-LAKE = "s3a://lake"
+LAKE = os.getenv("PAIRLAKE_LAKE_ROOT", "s3a://lake").rstrip("/")
+
+
+def is_isolated_lake(path):
+    prefix = "s3a://lake/tmp/"
+    return (path.startswith(prefix) and bool(path[len(prefix):])
+            and all(part not in ("", ".", "..") for part in path[len(prefix):].split("/")))
 
 
 def parser(description, variant=True):
@@ -61,7 +68,7 @@ def run(task, args, body, spark_app=None):
         print(f"[{task}] BLOCKED: {e}", flush=True)
         return 2
     except Exception as e:
-        meta_log.log_run_end(run_id, status="failed", error=repr(e))
+        meta_log.log_run_end(run_id, status="failed", error=f"{type(e).__name__}: {e}")
         traceback.print_exc()
         return 1
     finally:

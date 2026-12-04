@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 from spark_jobs.pair_candidates import screen_pairs
 
@@ -150,7 +151,56 @@ def test_duplicate_ticker_date_blocks(spark):
         )
 
 
-def test_conflicting_sector_mappings_block(spark):
+def test_tickers_without_sector_are_left_out(spark, capsys):
+    """Priced tickers missing from the sector file are skipped, not fatal."""
+    prices, sectors = input_data(spark)
+    sectors = sectors.filter("ticker != 'C'")  # C has prices, no sector row
+    funnel, candidates = screen_pairs(
+        prices, sectors, variant_id="test_variant", run_id="unmapped-run",
+        formation_start="2022-01-03", formation_end="2022-01-08",
+        corr_threshold=0.8, min_observations=4, unmapped_ticker_policy="permissive",
+    )
+    pairs = {r.pair_id for r in funnel.select("pair_id").collect()}
+    assert pairs and not any("C" in p.split(":") for p in pairs)
+    assert "A:B" in {r.pair_id for r in candidates.select("pair_id").collect()}
+    assert "1 priced tickers are not in the sector file" in capsys.readouterr().out
+
+
+def test_old_ticker_takes_the_new_tickers_sector(spark, capsys):
+    """#75: without ticker mapping the old ticker (here OLD_A, renamed to A) is screened in A's sector, not dropped."""
+    prices, sectors = input_data(spark)
+    old = prices.filter("ticker = 'A'").withColumn("ticker", F.lit("OLD_A"))
+    prices = prices.unionByName(old)
+    funnel, _ = screen_pairs(
+        prices, sectors, variant_id="test_variant", run_id="rename-run",
+        formation_start="2022-01-03", formation_end="2022-01-08",
+        corr_threshold=0.8, min_observations=4, renames=[("OLD_A", "A")],
+    )
+    pairs = {r.pair_id for r in funnel.select("pair_id").collect()}
+    assert {"A:OLD_A", "B:OLD_A", "C:OLD_A"} <= pairs
+    assert not any("X" in p.split(":") and "OLD_A" in p.split(":") for p in pairs), "other sector"
+    assert "not in the sector file" not in capsys.readouterr().out
+    # no known rename, or a new ticker outside the sector file: the old ticker is left out, as before
+    for renames in ([("OLD_A", "NOT_LISTED")], []):
+        funnel, _ = screen_pairs(
+            prices, sectors, variant_id="test_variant", run_id="rename-run",
+            formation_start="2022-01-03", formation_end="2022-01-08",
+            corr_threshold=0.8, min_observations=4, renames=renames,
+            unmapped_ticker_policy="permissive",
+        )
+        assert not any("OLD_A" in r.pair_id for r in funnel.select("pair_id").collect())
+    # an old ticker the sector file already lists keeps its own sector
+    listed = sectors.unionByName(spark.createDataFrame([("OLD_A", "Healthcare")], ["ticker", "sector"]))
+    funnel, _ = screen_pairs(
+        prices, listed, variant_id="test_variant", run_id="rename-run",
+        formation_start="2022-01-03", formation_end="2022-01-08",
+        corr_threshold=0.8, min_observations=4, renames=[("OLD_A", "A")],
+    )
+    assert {r.pair_id for r in funnel.select("pair_id").collect() if "OLD_A" in r.pair_id} == {"OLD_A:X"}
+
+
+@pytest.mark.parametrize("policy", ["strict", "permissive"])
+def test_conflicting_sector_mappings_block(spark, policy):
     """Conflicting classifications must not be silently selected."""
     from datetime import date
     import pytest
@@ -181,6 +231,7 @@ def test_conflicting_sector_mappings_block(spark):
             formation_start="2022-01-03",
             formation_end="2022-01-03",
             min_observations=2,
+            unmapped_ticker_policy=policy,
         )
 
 
@@ -266,7 +317,8 @@ def test_screening_parquet_roundtrip(spark, tmp_path):
     assert row.stage_reached == "correlated"
 
 
-def test_null_sector_mapping_conflict_blocks(spark):
+@pytest.mark.parametrize("policy", ["strict", "permissive"])
+def test_null_sector_mapping_conflict_blocks(spark, policy):
     """A priced ticker with NULL and valid sectors must be rejected."""
 
     from pyspark.sql import functions as F
@@ -301,5 +353,6 @@ def test_null_sector_mapping_conflict_blocks(spark):
             formation_start="2023-01-03",
             formation_end="2023-01-04",
             corr_threshold=0.0,
+            unmapped_ticker_policy=policy,
             min_observations=2,
         )

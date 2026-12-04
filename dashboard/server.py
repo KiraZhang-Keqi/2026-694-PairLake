@@ -6,6 +6,11 @@
 Every endpoint takes an optional ?source=warehouse|demo (see data.py). The web app (web/index.html) owns all wording;
 the API returns ids and numbers only.
 
+Formation windows: one pair is screened once per formation window (formation_end), so a warehouse that ran several
+windows (pairlake_windows, or a second window for a scenario) has one row per pair x variant x window. Endpoints that
+show pair results take ?window=<formation_end>, default the earliest window; /api/meta lists the windows. DQ issues
+are not tied to a window and are not filtered.
+
 Endpoints (page -> issue)
   /api/meta        sources, variants, scenarios, refresh time       all pages
   /api/overview    headline numbers + scenario cards                Start here (#9)
@@ -52,11 +57,43 @@ def src_or_404(source):
     return s
 
 
-def compare(s, variant_ids=None):
+def windows(s):
+    """Formation windows in the summaries, earliest first: formation/test dates, pairs and traded pairs."""
+    w = s.q("""SELECT formation_end, min(formation_start) AS formation_start, min(test_start) AS test_start,
+                      max(test_end) AS test_end, count(DISTINCT pair_id) AS pairs,
+                      count(DISTINCT pair_id) FILTER (WHERE stage_reached = 'traded') AS traded
+               FROM summary_variant_compare GROUP BY formation_end ORDER BY formation_end""")
+    for c in ("formation_end", "formation_start", "test_start", "test_end"):
+        w[c] = day(w[c]).where(w[c].notna(), None)
+    return w
+
+
+def pick_window(s, window):
+    """The requested formation window if it exists, else the earliest; None when there are no pair results."""
+    ids = windows(s).formation_end.tolist()
+    return window if window in ids else (ids[0] if ids else None)
+
+
+def compare(s, variant_ids=None, window=None):
+    where, params = [], []
     if variant_ids:
-        return s.q(f"SELECT * FROM summary_variant_compare WHERE variant_id IN "
-                   f"({', '.join('?' for _ in variant_ids)})", variant_ids)
-    return s.q("SELECT * FROM summary_variant_compare")
+        where.append(f"variant_id IN ({', '.join('?' for _ in variant_ids)})")
+        params += list(variant_ids)
+    if window:
+        where.append("formation_end = CAST(? AS DATE)")
+        params.append(window)
+    return s.q("SELECT * FROM summary_variant_compare" + (" WHERE " + " AND ".join(where) if where else ""), params)
+
+
+def impact_window(s, w, alias=""):
+    """SQL condition + params limiting summary_issue_impact to window w. Rows without a window (impact written before
+    formation_end existed) match every window; a summary file from before the column has no filter at all."""
+    has = not s.q("""SELECT 1 FROM information_schema.columns
+                     WHERE table_name = 'summary_issue_impact' AND column_name = 'formation_end'""").empty
+    if not (has and w):
+        return "TRUE", ()
+    c = f"{alias}formation_end"
+    return f"({c} IS NULL OR {c} = CAST(? AS DATE))", (w,)
 
 
 def variant_order(s):
@@ -64,6 +101,13 @@ def variant_order(s):
 
 
 # ---------------------------------------------------------------- meta + overview
+
+@app.get("/api/status")
+def status():
+    """Warehouse contents for the No-data page: answers even when no source has summaries."""
+    from data import status as warehouse_status
+    return warehouse_status()
+
 
 @app.get("/api/meta")
 def meta(source: str | None = None):
@@ -77,23 +121,29 @@ def meta(source: str | None = None):
             "dq_exclusions, description FROM dim_variant ORDER BY variant_key")
     sc = s.q("SELECT * FROM summary_scenarios ORDER BY sort")
     sc = sc[sc.before_variant.isin(present) & sc.after_variant.isin(present)]
+    w = windows(s)
     return {"source": s.key, "sources": list(available()), "meta_live": bool(s.meta_live()),
             "refreshed_at": None if r.empty else str(r.refreshed_at[0]),
-            "variants": rec(v[v.variant_id.isin(present)]), "scenarios": rec(sc)}
+            "variants": rec(v[v.variant_id.isin(present)]), "scenarios": rec(sc),
+            "windows": rec(w), "window": None if w.empty else w.formation_end.iloc[0]}
 
 
 @app.get("/api/overview")
-def overview(source: str | None = None):
+def overview(source: str | None = None, window: str | None = None):
     s = src_or_404(source)
+    w = pick_window(s, window)
     issues = s.q("SELECT count(*) AS n, count(*) FILTER (WHERE severity = 'critical') AS crit FROM summary_issue_list")
     pairs = s.q("SELECT count(DISTINCT pair_id) AS pairs, count(DISTINCT variant_id) AS variants "
-                "FROM summary_variant_compare")
-    flipped = s.q("SELECT count(DISTINCT pair_id) FILTER (WHERE verdict_changed) AS n FROM summary_issue_impact")
-    cards = s.q("""SELECT s.scenario_id, count(DISTINCT i.pair_id) AS affected,
-                          count(DISTINCT i.pair_id) FILTER (WHERE i.verdict_changed) AS flipped
-                   FROM summary_scenarios s LEFT JOIN summary_issue_impact i
-                     ON i.variant_id = s.before_variant AND i.baseline_variant_id = s.after_variant
-                   GROUP BY s.scenario_id""")
+                "FROM summary_variant_compare WHERE formation_end = CAST(? AS DATE)", (w,))
+    cond, p = impact_window(s, w)
+    flipped = s.q(f"SELECT count(DISTINCT pair_id) FILTER (WHERE verdict_changed) AS n FROM summary_issue_impact "
+                  f"WHERE {cond}", p)
+    cond, p = impact_window(s, w, "i.")
+    cards = s.q(f"""SELECT s.scenario_id, count(DISTINCT i.pair_id) AS affected,
+                           count(DISTINCT i.pair_id) FILTER (WHERE i.verdict_changed) AS flipped
+                    FROM summary_scenarios s LEFT JOIN summary_issue_impact i
+                      ON i.variant_id = s.before_variant AND i.baseline_variant_id = s.after_variant AND {cond}
+                    GROUP BY s.scenario_id""", p)
     return {"variants": int(pairs.variants[0]), "pairs": int(pairs.pairs[0]), "issues": int(issues.n[0]),
             "critical": int(issues.crit[0]), "flipped": int(flipped.n[0] or 0),
             "scenarios": {r.scenario_id: {"affected": int(r.affected), "flipped": int(r.flipped)}
@@ -109,15 +159,17 @@ def _stats(df):
 
 
 @app.get("/api/story")
-def story(scenario: str, a: str | None = None, b: str | None = None, source: str | None = None):
+def story(scenario: str, a: str | None = None, b: str | None = None, source: str | None = None,
+          window: str | None = None):
     s = src_or_404(source)
+    w = pick_window(s, window)
     sc = s.q("SELECT * FROM summary_scenarios WHERE scenario_id = ?", (scenario,))
     if sc.empty:
         raise HTTPException(404, f"unknown scenario {scenario!r}")
     sc = sc.iloc[0]
     custom = bool(a and b)
     va, vb = (a, b) if custom else (sc.before_variant, sc.after_variant)
-    cmp = compare(s, [va, vb])
+    cmp = compare(s, [va, vb], w)
     A, B = cmp[cmp.variant_id == va], cmp[cmp.variant_id == vb]
 
     both = A.merge(B, on=["pair_id", "formation_end"], how="outer", suffixes=("_a", "_b"))
@@ -126,8 +178,10 @@ def story(scenario: str, a: str | None = None, b: str | None = None, source: str
     both["flip"] = (both.stage_a != both.stage_b) | ((both.sharpe_a * both.sharpe_b) < 0)
     both["d_sharpe"] = both.sharpe_b - both.sharpe_a
 
-    imp = s.q("""SELECT pair_id, check_name, ticker, date_from, date_to, action, verdict_changed
-                 FROM summary_issue_impact WHERE variant_id = ? AND baseline_variant_id = ?""", (va, vb))
+    cond, p = impact_window(s, w)
+    imp = s.q(f"""SELECT pair_id, check_name, ticker, date_from, date_to, action, verdict_changed
+                  FROM summary_issue_impact WHERE variant_id = ? AND baseline_variant_id = ? AND {cond}""",
+              (va, vb, *p))
     checks = [c for c in (sc.checks or "").split(",") if c] if not custom else []
 
     # 1 what went wrong
@@ -188,9 +242,9 @@ def story(scenario: str, a: str | None = None, b: str | None = None, source: str
 # ---------------------------------------------------------------- pairs (#47)
 
 @app.get("/api/pairs")
-def pairs(source: str | None = None):
+def pairs(source: str | None = None, window: str | None = None):
     s = src_or_404(source)
-    cmp = compare(s)
+    cmp = compare(s, window=pick_window(s, window))
     n_var = cmp.variant_id.nunique()
     pp = cmp.groupby("pair_id").agg(stages=("stage_reached", "nunique"), n=("variant_id", "nunique"),
                                     smin=("sharpe", "min"), smax=("sharpe", "max")).reset_index()
@@ -204,19 +258,23 @@ def _pair_issues(s, pair):
     df = s.q("""SELECT DISTINCT event_date, ticker, check_name, severity, action, variant_id
                 FROM summary_pair_audit WHERE pair_id = ? AND event_type = 'dq_issue'
                 ORDER BY event_date, ticker""", (pair,))
-    if len(df):
-        df["event_date"] = day(df.event_date)
+    if len(df):  # checks without a date range (e.g. security_unknown) -> null, not NaN (invalid JSON)
+        df["event_date"] = day(df.event_date).where(df.event_date.notna(), None)
     return df
 
 
 @app.get("/api/pair")
-def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str | None = None):
+def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str | None = None,
+         window: str | None = None):
     s = src_or_404(source)
-    pc = s.q("SELECT * FROM summary_variant_compare WHERE pair_id = ?", (id,))
+    w = pick_window(s, window)
+    pc = s.q("SELECT * FROM summary_variant_compare WHERE pair_id = ? AND formation_end = CAST(? AS DATE)", (id, w))
     if pc.empty:
-        raise HTTPException(404, f"unknown pair {id!r}")
+        other = s.q("SELECT count(*) AS n FROM summary_variant_compare WHERE pair_id = ?", (id,)).n[0]
+        raise HTTPException(404, f"pair {id!r} was not screened in this formation window" if other
+                            else f"unknown pair {id!r}")
     order = variant_order(s)
-    present = set(compare(s).variant_id)
+    present = set(compare(s, window=w).variant_id)
     variants = [v for v in order if v in present]
     pcv = pc.set_index("variant_id")
     verdicts = []
@@ -229,12 +287,14 @@ def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str
                          "reason": x.reject_detail if isinstance(x.reject_detail, str) else None,
                          "corr": num(x["corr"]), "p": num(x.coint_pvalue), "sharpe": num(x.sharpe),
                          "ret": num(x.total_return), "trades": None if pd.isna(x.n_trades) else int(x.n_trades),
-                         "worst": num(x.worst_day)})
+                         "worst": num(x.worst_day), "corr_threshold": num(x.corr_threshold),
+                         "coint_threshold": num(x.coint_threshold)})
     iss = _pair_issues(s, id)
     groups = []
     if len(iss):
         for (d, t, c, sev, act), g in iss.groupby(["event_date", "ticker", "check_name", "severity", "action"],
                                                   dropna=False):
+            d, t, c, sev, act = (None if pd.isna(x) else x for x in (d, t, c, sev, act))  # groupby keeps NaN keys
             groups.append({"date": d, "ticker": t, "check": c, "severity": sev, "action": act,
                            "variants": sorted(x for x in g.variant_id.dropna().unique())})
     sig = s.q("SELECT DISTINCT variant_id FROM summary_pair_zscore WHERE pair_id = ?", (id,)).variant_id.tolist()
@@ -244,15 +304,22 @@ def pair(id: str = Query(..., description="pair_id, e.g. AMD:AVGO"), source: str
         da, db = sh.idxmax(), sh.idxmin()
     else:
         da, db = (sig[0], sig[-1]) if sig else (None, None)
-    return {"pair": id, "sector": pc.sector.iloc[0], "variants": variants, "verdicts": verdicts, "issues": groups,
+    thresholds = {k: num(pc[k].dropna().iloc[0]) if pc[k].notna().any() else None
+                  for k in ("corr_threshold", "coint_threshold")}
+    return {"pair": id, "sector": pc.sector.iloc[0], **thresholds, "variants": variants, "verdicts": verdicts,
+            "issues": groups,
             "signal_variants": sig, "default_a": da, "default_b": db}
 
 
 @app.get("/api/zscore")
-def zscore(pair: str, a: str, b: str, source: str | None = None):
+def zscore(pair: str, a: str, b: str, source: str | None = None, window: str | None = None):
     s = src_or_404(source)
+    win = windows(s)
+    w = win[win.formation_end == pick_window(s, window)]
+    lo, hi = (w.test_start.iloc[0], w.test_end.iloc[0]) if len(w) and w.test_start.iloc[0] else ("0001-01-01", "9999-12-31")
     z = s.q("""SELECT variant_id, trade_date, zscore, signal, position FROM summary_pair_zscore
-               WHERE pair_id = ? AND variant_id IN (?, ?) ORDER BY trade_date""", (pair, a, b))
+               WHERE pair_id = ? AND variant_id IN (?, ?) AND trade_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+               ORDER BY trade_date""", (pair, a, b, lo, hi))
     if len(z):
         z["trade_date"] = day(z.trade_date)
     iss = _pair_issues(s, pair)
@@ -357,15 +424,18 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
 
 
 @app.get("/api/issue")
-def issue(id: int, source: str | None = None):
+def issue(id: int, source: str | None = None, window: str | None = None):
     s = src_or_404(source)
     it = s.mq(ISSUES_SQL + " AND c.result_id = ?", (id,))
     if it.empty:
         raise HTTPException(404, f"unknown issue {id}")
     it["date_from"], it["date_to"] = day(it.date_from), day(it.date_to)
-    imp = s.mq("""SELECT pair_id, variant_id, baseline_variant_id, stage_affected, stage_before, stage_after,
-                         sharpe_before, sharpe_after, verdict_changed
-                  FROM meta.dq_issue_impact WHERE issue_id = ? ORDER BY verdict_changed DESC, pair_id""", (id,))
+    imp = s.mq("SELECT * FROM meta.dq_issue_impact WHERE issue_id = ? ORDER BY verdict_changed DESC, pair_id", (id,))
+    if "formation_end" in imp and imp.formation_end.notna().any():   # live meta may predate the column
+        w = pick_window(s, window)
+        imp = imp[imp.formation_end.isna() | (day(imp.formation_end) == w)]
+    imp = imp[["pair_id", "variant_id", "baseline_variant_id", "stage_affected", "stage_before", "stage_after",
+               "sharpe_before", "sharpe_after", "verdict_changed"]]
     x = rec(it)[0]
     pairs_ = imp.pair_id.unique().tolist() if len(imp) else (
         s.q("SELECT DISTINCT pair_id FROM summary_variant_compare WHERE ? IN (ticker_a, ticker_b) ORDER BY 1",

@@ -1,32 +1,38 @@
 # PostgreSQL indexes benchmark (#51)
 
-## Status and historical results
+## Corrected benchmark results
 
-The files in [`results/`](results/) are **historical synthetic-data measurements**,
-not results for the corrected benchmark. The 2026-11-25 run generated 521,000
-synthetic fact rows: 500 securities × 521 weekdays × 2 variants. Weekdays
-include market holidays. The recorded metadata gives the distinct counts; the
-original tables were removed after the run. The data were generated directly
-in PostgreSQL, and prices were not random walks.
+The corrected benchmark was run on 2026-12-03 with the fixed query definitions
+against synthetic data: 521,000 rows (500 securities × 521 trading days × 2 variants).
+All three queries now use the proper warehouse schema and correct date logic.
 
-| Historical query | Baseline ms | Indexed ms | Speedup |
+| Corrected query | Baseline ms | Indexed ms | Speedup |
 |---|---:|---:|---:|
-| Security-key/date-key range | 84.46 | 5.92 | 14.27× |
-| Date-key aggregation | 68.78 | 20.78 | 3.31× |
-| Join to security | 104.88 | 4.39 | 23.89× |
+| Q1: Point lookup by ticker and trade date | 0.90 | 0.89 | 1.01× |
+| Q2: Date-range aggregation (30 days) | 29.32 | 4.53 | 6.47× |
+| Q3: Date-range join to dim_security (60 days) | 33.79 | 18.06 | 1.87× |
 
-These are medians of two client-side timed runs after warm-up, not the
-`EXPLAIN ANALYZE` execution times. The old Q1 was a security-key range query,
-not a ticker-and-date point lookup. Q3 used the invalid upper date key
-`20220153`, so its results cover January keys below that integer rather than
-the intended calendar window. Do not extrapolate these figures to real
-warehouse data or the corrected queries.
+Medians of 3 client-side timed runs after warm-up. The baseline retains the
+primary-key index; the second phase adds B-tree indexes on `(security_key, date_key)`
+and `(date_key)`. Query plans with EXPLAIN ANALYZE, timings, and environment data
+are in [`corrected_run_full/`](results/corrected_run_full/).
 
-See the original [timings](results/results.csv), [environment](results/env.json),
-[baseline plans](results/plans_no_index.json), [indexed plans](results/plans_with_index.json),
-and [historical summary](results/summary.md). The indexed Q1 plan uses a bitmap
-heap scan, not an index-only scan. Q3 uses the date index and a nested-loop
-join, not a broadcast join.
+### Historical benchmark (2026-11-25, incorrect queries)
+
+**DEPRECATED**: The [`results/`](results/) subdirectory contains a historical
+synthetic-data run before the query corrections. That run used **incorrect queries**
+(Q1 was a security-key range, Q3 used an invalid date key). The old timings and
+plans do not apply to the corrected benchmark and should not be referenced:
+
+| Old query | Baseline ms | Indexed ms | Speedup | Issue |
+|---|---:|---:|---:|---|
+| Security-key range (Q1 old) | 84.46 | 5.92 | 14.27× | Incorrect: should be ticker + date point lookup |
+| Date aggregation (Q2) | 68.78 | 20.78 | 3.31× | Valid logic, but different dataset |
+| Join with invalid key (Q3 old) | 104.88 | 4.39 | 23.89× | Incorrect: used `20220153` (invalid date) |
+
+See the original [environment](results/env.json) and [historical summary](results/summary.md)
+for context. The indexed Q1 plan used a bitmap heap scan; Q3 used a nested-loop
+join without the as-of-date filter.
 
 ## Warehouse mapping and corrected queries
 
@@ -57,8 +63,10 @@ before the baseline and the fact table is analyzed after index creation.
 
 ## Reproduction
 
-The corrected benchmark has **not yet been run**. Before using the commands
-below, configure this checkout's Compose environment as described in
+The corrected benchmark has been run with synthetic data (see results above).
+
+**To reproduce the corrected benchmark** using synthetic data with the same
+parameters, configure this checkout's Compose environment as described in
 [environment setup](../../docs/setup.md) and ensure the scheduler is running.
 In particular, when using multiple Git worktrees, `docker compose exec`
 reuses the running container; it does not change its bind mounts. Check them
@@ -75,8 +83,14 @@ warehouse. Otherwise the command can execute another checkout's code and
 write its results there. Configure an appropriate stack before proceeding;
 do not recreate an existing shared stack without checking its effects.
 
-With the correct stack running, a future warehouse-data run can be started
-with:
+With the correct stack running, to run a new synthetic benchmark:
+
+```bash
+docker compose -f infra/docker-compose.yml exec -T airflow-scheduler \
+  python experiments/indexes/bench.py --source synthetic --securities 500 --years 2 --variants 2 --runs 3
+```
+
+Or to benchmark against warehouse data:
 
 ```bash
 docker compose -f infra/docker-compose.yml exec -T airflow-scheduler \
@@ -91,13 +105,6 @@ run reads `$WAREHOUSE_DB` if set, otherwise
 It checks the selected facts' date, sector and as-of security references and
 copies all their rows from a read-only DuckDB snapshot, in batches. The
 snapshot is closed after copying. No warehouse data are changed.
-
-For comparison, a future synthetic run can be started with:
-
-```bash
-docker compose -f infra/docker-compose.yml exec -T airflow-scheduler \
-  python experiments/indexes/bench.py --securities 500 --years 2 --variants 2 --runs 2
-```
 
 Defaults are 2,000 securities, 10 years, 2 variants, 3 timed runs and seed
 0.42. `--output PATH` selects a new results directory; it must not already

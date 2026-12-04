@@ -12,10 +12,11 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
-    SPARK_MASTER: ${SPARK_MASTER:-local[2]}
     MINIO_ENDPOINT: http://minio:9000
     PYTHONPATH: /opt/airflow
     WAREHOUSE_DIR: /opt/warehouse
+    # Spark local mode: cores per job. local[*] (all host cores) gets killed at the 4g mem_limit (#42)
+    SPARK_MASTER: ${SPARK_MASTER:-local[2]}
   volumes:
     - ../dags:/opt/airflow/dags
     - ../spark_jobs:/opt/airflow/spark_jobs

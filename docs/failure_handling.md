@@ -60,6 +60,11 @@ python -m dq.inject dropped_day \
 python -m dq.inject duplicate_day \
   --input /tmp/raw.parquet --output /tmp/duplicate-day.parquet \
   --ticker NVDA --date 2024-06-10
+
+# #75: Meta's rows before the rename labelled FB, as a pre-2022 download had them
+python -m dq.inject old_symbol \
+  --input /tmp/raw.parquet --output /tmp/old-symbol.parquet \
+  --ticker META --date 2022-06-09
 ```
 
 Create a corrupt schema copy:
@@ -80,6 +85,7 @@ python -m dq.inject corrupt_schema \
 | Dropped trading day | `missing_days` / `missing_days_pct` | fix-fill or warn according to gap policy | Only when fill policy is on |
 | Duplicate trading day | `unique_key` | fix latest row or quarantine according to check | Yes: duplicate removed/kept latest |
 | Corrupt schema | `schema_matches` | block | No |
+| Old ticker symbol (FB before META) | `ticker_change` | fix (relabel) with ticker mapping on, warn with it off | Yes when mapping is on |
 
 The fault copies are reproducible and never edit the source raw file.
 

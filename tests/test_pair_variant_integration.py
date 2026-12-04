@@ -51,6 +51,24 @@ def test_candidate_main_uses_explicit_sector_universe(monkeypatch, sector_arg, e
     spark.read.option.return_value.csv.assert_called_once_with(expected)
 
 
+@pytest.mark.parametrize("policy", ["strict", "permissive"])
+def test_candidate_main_passes_unmapped_policy(monkeypatch, policy):
+    import sys
+    from types import SimpleNamespace
+    import spark_jobs.common.curated as curated
+    import spark_jobs.pair_candidates as candidates
+
+    spark = MagicMock()
+    monkeypatch.setitem(sys.modules, "spark_jobs.common.spark",
+                        SimpleNamespace(get_spark=lambda _: spark))
+    screen = MagicMock(return_value=(MagicMock(), MagicMock()))
+    monkeypatch.setattr(candidates, "screen_pairs", screen)
+    monkeypatch.setattr(curated, "write_window", MagicMock())
+    candidates.main(["--variant", "v1", "--formation-start", "2022-01-03",
+                     "--formation-end", "2022-12-30", "--unmapped-ticker-policy", policy])
+    assert screen.call_args.kwargs["unmapped_ticker_policy"] == policy
+
+
 def test_variant_main_defaults_to_milestone_sector_universe(monkeypatch):
     import sys
     from types import SimpleNamespace
@@ -96,8 +114,18 @@ def test_candidate_screen_reports_missing_sector_tickers(monkeypatch):
         SimpleNamespace(ticker="ABC"), SimpleNamespace(ticker="XYZ")]
     with pytest.raises(ValueError, match="lack sector mappings: ABC, XYZ"):
         screen_pairs(prices, sectors, variant_id="v1", run_id="run",
-                     formation_start="2022-01-03", formation_end="2022-12-30")
+                     formation_start="2022-01-03", formation_end="2022-12-30",
+                     renames=[])
     priced.join.assert_any_call(securities.select.return_value, "ticker", "left_anti")
+
+
+def test_candidate_screen_rejects_unknown_unmapped_policy():
+    from spark_jobs.pair_candidates import screen_pairs
+
+    with pytest.raises(ValueError, match="unmapped_ticker_policy"):
+        screen_pairs(None, None, variant_id="v1", run_id="run",
+                     formation_start="2022-01-03", formation_end="2022-12-30",
+                     unmapped_ticker_policy="unknown")
 
 
 def test_finalize_funnel_traded_no_signal_and_rejected(spark):
@@ -288,11 +316,12 @@ def test_variant_main_records_success_and_failure(monkeypatch, fails):
     spark.stop.assert_called_once()
 
 
-@pytest.mark.parametrize("has_candidates,has_stats,fail,warmup", [
-    (True, True, False, False), (True, True, False, True),
-    (False, False, False, False), (True, True, True, False),
+@pytest.mark.parametrize("has_candidates,has_stats,fail,warmup,cleanup_fails", [
+    (True, True, False, False, False), (True, True, False, True, False),
+    (False, False, False, False, False), (True, True, True, False, False),
+    (True, True, False, False, True), (True, True, True, False, True),
 ])
-def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_stats, fail, warmup):
+def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_stats, fail, warmup, cleanup_fails):
     import sys
     import types
     import spark_jobs.pair_backtest as backtest
@@ -317,8 +346,10 @@ def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_s
     funnel.filter.return_value.limit.return_value.count.return_value = int(has_candidates)
     funnel.withColumn.return_value = updated
     stats.limit.return_value.count.return_value = int(has_stats)
-    prices = MagicMock()
+    prices, sectors = MagicMock(name="prices"), MagicMock(name="sectors")
     prices.sparkSession.createDataFrame.side_effect = [stats, signals, results]
+    if cleanup_fails:
+        updated.unpersist.side_effect = RuntimeError("cleanup failed")
     monkeypatch.setattr(candidates_module, "screen_pairs", MagicMock(return_value=(funnel, MagicMock())))
     monkeypatch.setattr(cointegration, "run_cointegration", MagicMock(return_value=(updated, stats)))
     monkeypatch.setattr(signals_module, "run_signals", MagicMock(return_value=signals))
@@ -328,12 +359,17 @@ def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_s
         return_value=final))
     def run():
         return variants.run_variant(
-            prices, MagicMock(), variant_id="v1", run_id="run1",
+            prices, sectors, variant_id="v1", run_id="run1",
             formation_start="2022-01-03", formation_end="2022-12-30",
             test_start="2023-01-03", test_end="2023-12-29",
             warmup_from_formation=warmup)
 
-    if fail:
+    if cleanup_fails:
+        with pytest.raises(RuntimeError, match="cleanup failed") as exc:
+            run()
+        if fail:
+            assert str(exc.value.__context__) == "finalization failed"
+    elif fail:
         with pytest.raises(RuntimeError, match="finalization failed"):
             run()
     else:
@@ -347,19 +383,26 @@ def test_variant_disk_materialization_cleanup(monkeypatch, has_candidates, has_s
     funnel.unpersist.assert_called_once_with(blocking=True)
     updated.unpersist.assert_called_once_with(blocking=True)
     for frame in (stats, signals, results):
-        if fail:
+        if fail or cleanup_fails:
             frame.unpersist.assert_called_once_with(blocking=True)
         else:
             frame.unpersist.assert_not_called()
     if not fail:
         final.persist.assert_called_once_with(level)
-        final.unpersist.assert_not_called()
+        if cleanup_fails:
+            final.unpersist.assert_called_once_with(blocking=True)
+        else:
+            final.unpersist.assert_not_called()
 
 
-def test_variant_main_releases_all_outputs_when_write_fails(monkeypatch):
+@pytest.mark.parametrize("write_fails,cleanup_fails", [
+    (False, False), (False, True), (True, False), (True, True),
+])
+def test_variant_main_releases_all_outputs(monkeypatch, write_fails, cleanup_fails):
     import sys
     import types
     import spark_jobs.common.curated as curated
+    import spark_jobs.pair_variant_compare as comparison
     import spark_jobs.pair_variants as variants
 
     sql = types.ModuleType("pyspark.sql")
@@ -373,17 +416,102 @@ def test_variant_main_releases_all_outputs_when_write_fails(monkeypatch):
     spark_module.get_spark = MagicMock(return_value=spark)
     monkeypatch.setitem(sys.modules, "spark_jobs.common.spark", spark_module)
     outputs = tuple(MagicMock() for _ in range(4))
+    if cleanup_fails:
+        outputs[-1].unpersist.side_effect = RuntimeError("cleanup failed")
     monkeypatch.setattr(variants, "registered_variants", lambda _: ["v1"])
     runner = MagicMock(return_value=outputs)
     monkeypatch.setattr(variants, "run_variant", runner)
-    monkeypatch.setattr(curated, "write_window", MagicMock(side_effect=RuntimeError("write failed")))
-    with pytest.raises(RuntimeError, match="write failed"):
-        variants.main([
-            "--formation-start", "2022-01-03", "--formation-end", "2022-12-30",
-            "--test-start", "2023-01-03", "--test-end", "2023-12-29",
-            "--warmup-from-formation",
-        ])
+    monkeypatch.setattr(curated, "write_window", MagicMock(
+        side_effect=RuntimeError("write failed") if write_fails else None))
+    monkeypatch.setattr(curated, "read_window", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr(comparison, "compare_variants", MagicMock(return_value=MagicMock()))
+    args = [
+        "--formation-start", "2022-01-03", "--formation-end", "2022-12-30",
+        "--test-start", "2023-01-03", "--test-end", "2023-12-29",
+        "--warmup-from-formation",
+        "--unmapped-ticker-policy", "permissive",
+    ]
+    if write_fails or cleanup_fails:
+        with pytest.raises(RuntimeError, match="cleanup failed" if cleanup_fails else "write failed") as exc:
+            variants.main(args)
+    else:
+        variants.main(args)
+    if cleanup_fails and write_fails:
+        assert str(exc.value.__context__) == "write failed"
     assert runner.call_args.kwargs["warmup_from_formation"] is True
+    assert runner.call_args.kwargs["unmapped_ticker_policy"] == "permissive"
     for frame in outputs:
         frame.unpersist.assert_called_once_with(blocking=True)
     spark.stop.assert_called_once()
+
+
+def test_variant_releases_frame_when_materialization_fails(monkeypatch):
+    import spark_jobs.pair_candidates as candidates
+    import spark_jobs.pair_variants as variants
+
+    prices = MagicMock()
+    funnel = MagicMock()
+    funnel.count.side_effect = RuntimeError("materialization failed")
+    monkeypatch.setattr(candidates, "screen_pairs", lambda *args, **kwargs: (funnel, None))
+    with pytest.raises(RuntimeError, match="materialization failed"):
+        variants.run_variant(
+            prices, MagicMock(), variant_id="v1", run_id="run",
+            formation_start="2022-01-03", formation_end="2022-12-30",
+            test_start="2023-01-03", test_end="2023-12-29")
+    funnel.unpersist.assert_called_once_with(blocking=True)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_variant_outputs_survive_cache_loss_and_release_resources(spark, monkeypatch, fails):
+    import spark_jobs.pair_backtest as backtest
+    import spark_jobs.pair_candidates as candidates
+    import spark_jobs.pair_cointegration as cointegration
+    import spark_jobs.pair_signals as signals
+    import spark_jobs.pair_variant_compare as comparison
+    import spark_jobs.pair_variants as variants
+
+    def frame(name):
+        return spark.range(2).selectExpr(f"id as {name}")
+
+    monkeypatch.setattr(candidates, "screen_pairs", lambda prices, *args, **kwargs: (
+        prices.selectExpr("price as funnel_id", "CAST(NULL AS STRING) AS reject_reason"), None))
+    monkeypatch.setattr(cointegration, "run_cointegration",
+                        lambda prices, funnel, *args, **kwargs: (
+                            funnel.selectExpr("funnel_id + 20 as updated"),
+                            funnel.selectExpr("funnel_id + 10 as stats")))
+    monkeypatch.setattr(signals, "run_signals",
+                        lambda prices, stats, **kwargs: stats.selectExpr("stats + 30 as signals"))
+    monkeypatch.setattr(backtest, "run_backtest",
+                        lambda signals, stats, **kwargs: signals.selectExpr("signals + 40 as backtests"))
+    if fails:
+        monkeypatch.setattr(comparison, "finalize_funnel", MagicMock(side_effect=RuntimeError("failed")))
+    else:
+        monkeypatch.setattr(comparison, "finalize_funnel",
+                            lambda updated, *args: updated.selectExpr("updated + 50 as final"))
+
+    persistent = spark.sparkContext._jsc.sc().getPersistentRDDs()
+    before = persistent.size()
+    outputs = ()
+    try:
+        if fails:
+            with pytest.raises(RuntimeError, match="failed"):
+                variants.run_variant(
+                    frame("price"), frame("sector"), variant_id="v1", run_id="run",
+                    formation_start="2022-01-03", formation_end="2022-12-30",
+                    test_start="2023-01-03", test_end="2023-12-29")
+        else:
+            outputs = variants.run_variant(
+                frame("price"), frame("sector"), variant_id="v1", run_id="run",
+                formation_start="2022-01-03", formation_end="2022-12-30",
+                test_start="2023-01-03", test_end="2023-12-29")
+            expected = [[row[0] for row in output.orderBy(output.columns[0]).collect()]
+                        for output in outputs]
+            assert expected == [[70, 71], [10, 11], [40, 41], [80, 81]]
+            assert spark.sparkContext._jsc.sc().getPersistentRDDs().size() == before + 4
+            spark.catalog.clearCache()
+            assert [[row[0] for row in output.orderBy(output.columns[0]).collect()]
+                    for output in outputs] == expected
+    finally:
+        for output in outputs:
+            output.unpersist(blocking=True)
+    assert spark.sparkContext._jsc.sc().getPersistentRDDs().size() == before
