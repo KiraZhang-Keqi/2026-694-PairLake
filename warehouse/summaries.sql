@@ -44,6 +44,9 @@ JOIN meta_dq_check_results c ON c.result_id = i.issue_id;
 -- (variant, dataset, check, ticker, date range); reruns log it again (the daily DAG re-checks a trailing window), so
 -- only its latest failing row is kept: the same rule and the same issue_id as dq/impact.py (#69).
 -- meta.dq_check_results keeps every row (run history).
+-- A blocked check (nothing was written) that passed on a later attempt of the same task and logical date
+-- (run_id <dag>.<task>.<ds>.<try>, same up to <try>) is resolved and left out: that attempt wrote the same window.
+-- Other failures stay: a later pass of another window says nothing about this one.
 CREATE OR REPLACE TABLE summary_issue_list AS
 SELECT c.result_id AS issue_id, c.run_id, c.variant_id, c.dataset_id,
        CASE split_part(c.dataset_id, '.', 1) WHEN 'wh' THEN 'warehouse' ELSE split_part(c.dataset_id, '.', 1) END AS layer,
@@ -56,6 +59,11 @@ LEFT JOIN (SELECT issue_id, count(DISTINCT pair_id) AS affected_pairs,
                   count(DISTINCT pair_id) FILTER (WHERE verdict_changed) AS verdict_changes
            FROM meta_dq_issue_impact GROUP BY issue_id) im ON im.issue_id = c.result_id
 WHERE NOT c.passed
+  AND NOT (c.action = 'block' AND EXISTS (
+        SELECT 1 FROM meta_dq_check_results p
+        WHERE p.passed AND p.result_id > c.result_id AND p.check_name = c.check_name
+          AND p.dataset_id = c.dataset_id AND p.variant_id IS NOT DISTINCT FROM c.variant_id
+          AND regexp_replace(p.run_id, '\.[0-9]+$', '') = regexp_replace(c.run_id, '\.[0-9]+$', '')))
 QUALIFY row_number() OVER (PARTITION BY c.variant_id, c.dataset_id, c.check_name, c.ticker, c.date_from, c.date_to
                            ORDER BY c.result_id DESC) = 1;
 

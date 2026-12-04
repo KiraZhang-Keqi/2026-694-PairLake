@@ -158,7 +158,7 @@ def test_tickers_without_sector_are_left_out(spark, capsys):
     funnel, candidates = screen_pairs(
         prices, sectors, variant_id="test_variant", run_id="unmapped-run",
         formation_start="2022-01-03", formation_end="2022-01-08",
-        corr_threshold=0.8, min_observations=4,
+        corr_threshold=0.8, min_observations=4, unmapped_ticker_policy="permissive",
     )
     pairs = {r.pair_id for r in funnel.select("pair_id").collect()}
     assert pairs and not any("C" in p.split(":") for p in pairs)
@@ -186,6 +186,7 @@ def test_old_ticker_takes_the_new_tickers_sector(spark, capsys):
             prices, sectors, variant_id="test_variant", run_id="rename-run",
             formation_start="2022-01-03", formation_end="2022-01-08",
             corr_threshold=0.8, min_observations=4, renames=renames,
+            unmapped_ticker_policy="permissive",
         )
         assert not any("OLD_A" in r.pair_id for r in funnel.select("pair_id").collect())
     # an old ticker the sector file already lists keeps its own sector
@@ -198,7 +199,8 @@ def test_old_ticker_takes_the_new_tickers_sector(spark, capsys):
     assert {r.pair_id for r in funnel.select("pair_id").collect() if "OLD_A" in r.pair_id} == {"OLD_A:X"}
 
 
-def test_conflicting_sector_mappings_block(spark):
+@pytest.mark.parametrize("policy", ["strict", "permissive"])
+def test_conflicting_sector_mappings_block(spark, policy):
     """Conflicting classifications must not be silently selected."""
     from datetime import date
     import pytest
@@ -229,6 +231,18 @@ def test_conflicting_sector_mappings_block(spark):
             formation_start="2022-01-03",
             formation_end="2022-01-03",
             min_observations=2,
+            unmapped_ticker_policy=policy,
+        )
+
+
+def test_missing_sector_reports_tickers_without_dropping_them(spark):
+    prices, sectors = input_data(spark)
+    sectors = sectors.filter(sectors.ticker != "SHORT")
+    with pytest.raises(ValueError, match="lack sector mappings: SHORT"):
+        screen_pairs(
+            prices, sectors, variant_id="test_variant", run_id="missing-sector",
+            formation_start="2022-01-03", formation_end="2022-01-08",
+            min_observations=4,
         )
 
 
@@ -303,7 +317,8 @@ def test_screening_parquet_roundtrip(spark, tmp_path):
     assert row.stage_reached == "correlated"
 
 
-def test_null_sector_mapping_conflict_blocks(spark):
+@pytest.mark.parametrize("policy", ["strict", "permissive"])
+def test_null_sector_mapping_conflict_blocks(spark, policy):
     """A priced ticker with NULL and valid sectors must be rejected."""
 
     from pyspark.sql import functions as F
@@ -338,5 +353,6 @@ def test_null_sector_mapping_conflict_blocks(spark):
             formation_start="2023-01-03",
             formation_end="2023-01-04",
             corr_threshold=0.0,
+            unmapped_ticker_policy=policy,
             min_observations=2,
         )

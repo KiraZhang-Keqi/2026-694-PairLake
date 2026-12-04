@@ -19,11 +19,13 @@ from pairlake_dag_common import (
     pipeline_failure_callback,
 )
 from pairlake_windows import (
+    check_formation_transition,
     daily_branch_target,
     get_successful_formation,
     lake_dates_and_price_dates,
     pair_stats_output_exists,
     record_successful_formation,
+    resolve_test_window,
     select_formation_window,
     weekly_branch_target,
 )
@@ -68,6 +70,7 @@ def _record_successful_window(**context):
         _variant_from_context(context),
         context["ds"],
         marker,
+        lambda key: Variable.get(key, default_var=None, deserialize_json=True),
         lambda key, value: Variable.set(key, value, serialize_json=True),
     )
 
@@ -76,12 +79,46 @@ def _resolve_formation_window(**context):
     from airflow.models import Variable
 
     variant = _variant_from_context(context)
-    return get_successful_formation(
+    get_variable = lambda key: Variable.get(key, default_var=None, deserialize_json=True)
+    marker = get_successful_formation(
         variant,
         context["ds"],
-        lambda key: Variable.get(key, default_var=None, deserialize_json=True),
+        get_variable,
         pair_stats_output_exists,
     )
+    if marker is None:
+        return None
+    trading_dates, available_dates = lake_dates_and_price_dates(variant)
+    logical_date = datetime.fromisoformat(context["ds"]).date()
+    trading = sorted(day for day in trading_dates if day < logical_date)
+    if logical_date in trading_dates and trading:
+        previous_date = trading[-1]
+        previous = get_successful_formation(variant, previous_date, get_variable, pair_stats_output_exists)
+        from dq import meta_log
+        from warehouse.common import connect
+
+        with meta_log.connect() as meta_con:
+            with meta_con.cursor() as cur:
+                cur.execute("""SELECT run_id FROM meta.pipeline_runs
+                    WHERE dag_id = 'pairlake_daily' AND task_id = 'load_curated' AND variant_id = %s
+                      AND logical_date = %s AND status = 'success'
+                    ORDER BY ended_at DESC LIMIT 1""", (variant, previous_date))
+                prior_run = cur.fetchone()
+        warehouse = connect(s3=False)
+        try:
+            open_positions, other_runs = warehouse.execute("""
+                SELECT count(*) FILTER (WHERE f.position <> 0),
+                       count(*) FILTER (WHERE f.run_id <> ? OR ? IS NULL)
+                FROM fact_signal f JOIN dim_variant v USING (variant_key)
+                WHERE v.variant_id = ? AND f.date_key = ?""",
+                [prior_run[0] if prior_run else None, prior_run[0] if prior_run else None,
+                 variant, int(previous_date.strftime("%Y%m%d"))]).fetchone()
+        finally:
+            warehouse.close()
+        if other_runs:
+            raise RuntimeError("previous trading day's signals do not match its successful daily curated load")
+        check_formation_transition(marker, previous, prior_run is not None, open_positions)
+    return resolve_test_window(marker, context["ds"], trading_dates, available_dates)
 
 
 def _daily_analysis_branch(**context):
@@ -109,7 +146,7 @@ with DAG(
     register_variants = BashOperator(
         task_id="register_variants",
         execution_timeout=timedelta(minutes=10),
-        bash_command="python -m dq.variants",
+        bash_command="python -m dq.meta_log register && python -m dq.variants",
     )
 
     extract_securities = BashOperator(
@@ -203,7 +240,7 @@ with DAG(
     init_warehouse = BashOperator(
         task_id="init_warehouse",
         execution_timeout=timedelta(hours=1),
-        bash_command="python /opt/airflow/warehouse/init_db.py",
+        bash_command="python /opt/airflow/warehouse/init_db.py --as-of {{ ds }}",
     )
 
     load_duckdb = BashOperator(
@@ -245,6 +282,8 @@ with DAG(
             "--variant {{ params.variant }} "
             "--formation-start {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_start'] }} "
             "--formation-end {{ ti.xcom_pull(task_ids='select_weekly_window')['formation_end'] }} "
+            # pairs on the 191 dev tickers (team decision); prices cover more, so those are left out
+            "--sector-csv /opt/airflow/config/universe_dev.csv --unmapped-ticker-policy permissive "
             "--run-id pairlake_daily.spark_pair_screening.{{ ds }}.{{ ti.try_number }} "
             "&& spark-submit /opt/airflow/spark_jobs/pair_cointegration.py "
             "--variant {{ params.variant }} "
@@ -279,7 +318,10 @@ with DAG(
             "--variant {{ params.variant }} "
             "--formation-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }} "
             "--formation-end {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_end'] }} "
-            "--test-start {{ ds }} --test-end {{ ds }}"
+            "--test-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['test_start'] }} "
+            "--test-end {{ ds }} "
+            "--daily-position-state "
+            "--warmup-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }}"
         ),
     )
 
@@ -291,24 +333,31 @@ with DAG(
             "--variant {{ params.variant }} "
             "--formation-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }} "
             "--formation-end {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_end'] }} "
-            "--test-start {{ ds }} --test-end {{ ds }}"
+            "--test-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['test_start'] }} "
+            "--test-end {{ ds }}"
         ),
     )
 
     load_curated = BashOperator(
         task_id="load_curated",
         execution_timeout=timedelta(hours=2),
-        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
         bash_command=(
             "python /opt/airflow/warehouse/load_curated.py "
             "--variant {{ params.variant }} "
+            "--formation-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_start'] }} "
+            "--formation-end {{ ti.xcom_pull(task_ids='resolve_formation_window')['formation_end'] }} "
+            "--test-start {{ ti.xcom_pull(task_ids='resolve_formation_window')['test_start'] }} "
+            "--test-end {{ ds }} "
             "--run-id pairlake_daily.load_curated.{{ ds }}.{{ ti.try_number }}"
         ),
     )
 
+    skip_curated_load = EmptyOperator(task_id="skip_curated_load")
+
     dq_impact = BashOperator(
         task_id="dq_impact",
         execution_timeout=timedelta(hours=1),
+        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
         bash_command=(
             "python -m dq.impact "
             "--run-id pairlake_daily.dq_impact.{{ ds }}.{{ ti.try_number }}"
@@ -346,5 +395,5 @@ with DAG(
     resolve_formation_window >> daily_analysis_branch
     daily_analysis_branch >> [spark_signals_backtest, skip_daily_signals_backtest]
     spark_signals_backtest >> finalize_pair_funnel >> load_curated
-    skip_daily_signals_backtest >> load_curated
-    load_curated >> dq_impact >> quality_checks_curated
+    skip_daily_signals_backtest >> skip_curated_load
+    [load_curated, skip_curated_load] >> dq_impact >> quality_checks_curated

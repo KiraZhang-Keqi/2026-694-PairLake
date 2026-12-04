@@ -57,17 +57,20 @@ def count_partition(con, glob, dt_column, day):
     return int(rows[0]), int(rows[1])
 
 
+def count_price_files(con, pattern):
+    if not con.execute("SELECT count(*) FROM glob(?)", [pattern]).fetchone()[0]:
+        return 0, 0
+    result = con.execute(
+        "SELECT count(*), count(distinct (ticker, trade_date)) "
+        "FROM read_parquet(?, hive_partitioning=false)",
+        [pattern],
+    ).fetchone()
+    return int(result[0]), int(result[1])
+
+
 def count_raw(con, day):
     glob = f"s3a://lake/raw/prices/source=yfinance/dt={day.isoformat()}/*.parquet"
-    try:
-        result = con.execute(
-            "SELECT count(*), count(distinct (ticker, trade_date)) "
-            "FROM read_parquet(?, hive_partitioning=false)",
-            [glob],
-        ).fetchone()
-        return int(result[0]), int(result[1])
-    except (duckdb.IOException if duckdb is not None else Exception):
-        return 0, 0
+    return count_price_files(con, glob)
 
 
 def count_staging(con, variant, day):
@@ -75,15 +78,7 @@ def count_staging(con, variant, day):
         f"s3a://lake/processed/prices/variant_id={variant}/"
         f"dt={day.isoformat()}/*.parquet"
     )
-    try:
-        result = con.execute(
-            "SELECT count(*), count(distinct (ticker, trade_date)) "
-            "FROM read_parquet(?, hive_partitioning=false)",
-            [glob],
-        ).fetchone()
-        return int(result[0]), int(result[1])
-    except duckdb.IOException:
-        return 0, 0
+    return count_price_files(con, glob)
 
 
 def count_warehouse(con, variant, day):

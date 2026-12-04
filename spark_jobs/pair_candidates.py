@@ -3,7 +3,7 @@
 Example (Spark configured for MinIO):
   python -m spark_jobs.pair_candidates --variant yf_clean_survivors \
       --formation-start 2019-01-02 --formation-end 2022-12-30 \
-      --sector-csv config/universe_dev.csv --corr-threshold 0.8
+      --sector-csv config/universe_milestone.csv --corr-threshold 0.8
 
 The upstream staging prices job (#30) must have produced prices for the variant.
 No source rows are altered or silently removed; every same-sector candidate
@@ -48,15 +48,19 @@ def with_old_tickers(sectors, changes):
 
 def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
                  formation_end, corr_threshold=0.8, min_observations=250,
-                 coint_threshold=0.05, renames=None):
+                 coint_threshold=0.05, renames=None, unmapped_ticker_policy="strict"):
     """Return (full funnel, correlated candidates) as Spark DataFrames.
 
     prices: staging prices, with ticker, trade_date, ret_1d, adj_close, variant_id.
     sectors: ticker/sector table. Pair count counts securities with at least one
     observed price in the formation window; missing days are counted by n_obs.
     renames: (old_ticker, new_ticker) pairs, default config/ticker_changes.csv; see with_old_tickers.
+    unmapped_ticker_policy: "strict" rejects missing mappings; "permissive" excludes them with a warning.
     """
     from pyspark.sql import functions as F
+
+    if unmapped_ticker_policy not in ("strict", "permissive"):
+        raise ValueError("unmapped_ticker_policy must be 'strict' or 'permissive'")
 
     sectors = with_old_tickers(sectors, ticker_changes() if renames is None else renames)
 
@@ -127,18 +131,21 @@ def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
                         "ticker", "inner"))
     if securities.filter(F.col("sector").isNull()).limit(1).count():
         raise ValueError("null sector in security master")
-    # Tickers that have prices but are not in the sector file are outside the
-    # screening universe (e.g. dev sector file, milestone prices): leave them
-    # out with a warning. A ticker that IS in the file with a blank or
-    # conflicting sector still blocks above: that is bad data, not scope.
-    unmapped = (prices.select("ticker").distinct()
+    unmapped = (priced_tickers
                 .join(securities.select("ticker"), "ticker", "left_anti"))
-    n_unmapped = unmapped.count()
-    if n_unmapped:
-        sample = [r.ticker for r in unmapped.orderBy("ticker").limit(10).collect()]
-        print(f"[screen_pairs] WARNING {n_unmapped} priced tickers are not in the sector file "
-              f"and are left out of pair screening, e.g. {sample}", flush=True)
-        prices = prices.join(securities.select("ticker"), "ticker", "left_semi")
+    if unmapped_ticker_policy == "strict":
+        missing = unmapped.orderBy("ticker").limit(21).collect()
+        if missing:
+            tickers = ", ".join(str(row.ticker) for row in missing[:20])
+            suffix = ", ..." if len(missing) > 20 else ""
+            raise ValueError(f"some priced tickers lack sector mappings: {tickers}{suffix}")
+    else:
+        n_unmapped = unmapped.count()
+        if n_unmapped:
+            sample = [r.ticker for r in unmapped.orderBy("ticker").limit(10).collect()]
+            print(f"[screen_pairs] WARNING {n_unmapped} priced tickers are not in the sector file "
+                  f"and are left out of pair screening, e.g. {sample}", flush=True)
+            prices = prices.join(securities.select("ticker"), "ticker", "left_semi")
 
     a = securities.alias("a")
     b = securities.alias("b")
@@ -252,7 +259,9 @@ def main(argv=None):
     parser.add_argument("--formation-end", required=True)
     parser.add_argument("--corr-threshold", type=float, default=0.8)
     parser.add_argument("--min-observations", type=int, default=250)
-    parser.add_argument("--sector-csv", default="config/universe_dev.csv")
+    parser.add_argument("--sector-csv", default="config/universe_milestone.csv")
+    parser.add_argument("--unmapped-ticker-policy", choices=("strict", "permissive"),
+                        default="strict")
     parser.add_argument("--prices-root", default="s3a://lake/processed/prices")
     parser.add_argument("--curated-root", default="s3a://lake/curated")
     args = parser.parse_args(argv)
@@ -270,7 +279,8 @@ def main(argv=None):
     funnel, candidates = screen_pairs(
         prices, sectors, variant_id=args.variant, run_id=run_id,
         formation_start=args.formation_start, formation_end=args.formation_end,
-        corr_threshold=args.corr_threshold, min_observations=args.min_observations)
+        corr_threshold=args.corr_threshold, min_observations=args.min_observations,
+        unmapped_ticker_policy=args.unmapped_ticker_policy)
     funnel.cache()
     total = funnel.count()
     kept = candidates.count()

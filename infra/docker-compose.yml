@@ -7,6 +7,7 @@ x-airflow-common: &airflow-common
   user: "${AIRFLOW_UID:-50000}:0"
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-1}
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
@@ -15,7 +16,7 @@ x-airflow-common: &airflow-common
     PYTHONPATH: /opt/airflow
     WAREHOUSE_DIR: /opt/warehouse
     # Spark local mode: cores per job. local[*] (all host cores) gets killed at the 4g mem_limit (#42)
-    SPARK_MASTER: ${SPARK_MASTER:-local[4]}
+    SPARK_MASTER: ${SPARK_MASTER:-local[2]}
   volumes:
     - ../dags:/opt/airflow/dags
     - ../spark_jobs:/opt/airflow/spark_jobs

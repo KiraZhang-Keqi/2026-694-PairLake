@@ -3,6 +3,7 @@ import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,26 @@ class IdempotencyCountTests(unittest.TestCase):
         row_count = 186
         distinct_key_count = 186
         self.assertEqual(row_count - distinct_key_count, 0)
+
+    def test_missing_partition_is_zero_but_lake_errors_are_not_hidden(self):
+        try:
+            import duckdb
+        except ImportError:
+            self.skipTest("DuckDB is required")
+        from experiments.idempotency.count_rows import count_raw, count_staging
+
+        day = dt.date(2024, 6, 10)
+        for count in (lambda con: count_raw(con, day),
+                      lambda con: count_staging(con, "yf_raw_survivors", day)):
+            con = Mock()
+            con.execute.return_value.fetchone.return_value = (0,)
+            self.assertEqual(count(con), (0, 0))
+            con.execute.assert_called_once()
+
+            con = Mock()
+            con.execute.side_effect = duckdb.IOException("MinIO unavailable")
+            with self.assertRaisesRegex(duckdb.IOException, "MinIO unavailable"):
+                count(con)
 
 
 if __name__ == "__main__":

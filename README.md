@@ -117,4 +117,20 @@ Workflow rules: [CONTRIBUTING.md](CONTRIBUTING.md)
 Raw + staging layers for the DAG, warehouse and pairs owners: [docs/handoffs/raw_staging.md](docs/handoffs/raw_staging.md)
 (data sources: [docs/sources.md](docs/sources.md), variants: [docs/variants.md](docs/variants.md))
 
+## Failure-handling demo
+
+The fault injector writes copies; use a disposable Parquet input and a different,
+unused output path. For example, with `/tmp/raw.parquet` inside the Airflow
+scheduler container:
+
+```bash
+docker compose -f infra/docker-compose.yml exec -T airflow-scheduler \
+  python -m dq.inject price_x100 \
+  --input /tmp/raw.parquet --output /tmp/price-x100.parquet \
+  --ticker NVDA --date 2024-06-10
+```
+
+See [docs/failure_handling.md](docs/failure_handling.md) for all scenarios,
+detection actions, and the limits of the existing validation evidence.
+
 Issue board is generated from `pairlake_issues.py` — see the docstring at the top of that file.
