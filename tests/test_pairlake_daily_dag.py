@@ -192,7 +192,8 @@ class PairLakeDailyDagTests(unittest.TestCase):
         screening = tasks["spark_pair_screening"].kwargs["bash_command"]
         daily = tasks["spark_signals_backtest"].kwargs["bash_command"]
         self.assertIn("pair_candidates.py", screening)
-        self.assertIn("--sector-csv /opt/airflow/config/universe_milestone.csv", screening)
+        self.assertIn("--sector-csv /opt/airflow/config/universe_dev.csv", screening)
+        self.assertIn("--unmapped-ticker-policy permissive", screening)
         self.assertIn("pair_cointegration.py", screening)
         self.assertIn("task_ids='select_weekly_window'", screening)
         self.assertIn("task_ids='resolve_formation_window'", daily)

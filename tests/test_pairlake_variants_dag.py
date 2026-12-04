@@ -181,7 +181,8 @@ class PairLakeVariantsDagTests(unittest.TestCase):
                 command,
             )
             self.assertIn("--log-meta", command)
-            self.assertIn("--sector-csv /opt/airflow/config/universe_milestone.csv", command)
+            self.assertIn("--sector-csv /opt/airflow/config/universe_dev.csv", command)
+            self.assertIn("--unmapped-ticker-policy permissive", command)
             self.assertIn("--prices-root s3a://lake/processed/prices", command)
             self.assertIn("--curated-root s3a://lake/curated", command)
             self.assertEqual(task.kwargs["cwd"], str(ROOT))

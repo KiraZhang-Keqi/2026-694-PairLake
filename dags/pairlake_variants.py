@@ -121,7 +121,8 @@ with DAG(
                 "--test-start '{{ params.test_start }}' "
                 "--test-end '{{ params.test_end }}' "
                 "{% if params.warmup_from_formation %}--warmup-from-formation {% endif %}"
-                "--sector-csv /opt/airflow/config/universe_milestone.csv "
+                # pairs on the 191 dev tickers (team decision); prices cover more, so those are left out
+                "--sector-csv /opt/airflow/config/universe_dev.csv --unmapped-ticker-policy permissive "
                 "--prices-root s3a://lake/processed/prices "
                 "--curated-root s3a://lake/curated "
                 "--log-meta "
