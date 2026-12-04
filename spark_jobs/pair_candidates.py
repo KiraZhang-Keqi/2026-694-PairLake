@@ -10,20 +10,55 @@ No source rows are altered or silently removed; every same-sector candidate
 is represented in pair_funnel, including history/correlation rejects.
 """
 import argparse
+import csv
 import time
 import uuid
+from pathlib import Path
+
+TICKER_CHANGES_CSV = Path(__file__).resolve().parents[1] / "config" / "ticker_changes.csv"
+
+
+def ticker_changes(path=TICKER_CHANGES_CSV):
+    """(old_ticker, new_ticker) pairs from the ticker-change seed (#34); empty if the file is missing."""
+    try:
+        with open(path, newline="") as f:
+            return [(r["old_ticker"], r["new_ticker"]) for r in csv.DictReader(f)]
+    except FileNotFoundError:
+        return []
+
+
+def with_old_tickers(sectors, changes):
+    """Give a renamed security's old ticker (FB) the sector of its new ticker (META) when the sector file lacks it.
+
+    A variant without ticker mapping keeps FB rows as their own security; without this they would be left out as
+    "not in the sector file" and the FB -> META scenario (#75) would not show its short-history META and phantom FB
+    pairs. With mapping on there are no FB prices, so the extra row changes nothing.
+    """
+    from pyspark.sql import functions as F
+
+    if not changes:
+        return sectors
+    known = sectors.select("ticker", "sector")
+    old = (sectors.sparkSession.createDataFrame(changes, "old_ticker string, ticker string")
+           .join(known, "ticker")
+           .select(F.col("old_ticker").alias("ticker"), "sector")
+           .join(known.select("ticker"), "ticker", "left_anti"))
+    return known.unionByName(old)
 
 
 def screen_pairs(prices, sectors, *, variant_id, run_id, formation_start,
                  formation_end, corr_threshold=0.8, min_observations=250,
-                 coint_threshold=0.05):
+                 coint_threshold=0.05, renames=None):
     """Return (full funnel, correlated candidates) as Spark DataFrames.
 
     prices: staging prices, with ticker, trade_date, ret_1d, adj_close, variant_id.
     sectors: ticker/sector table. Pair count counts securities with at least one
     observed price in the formation window; missing days are counted by n_obs.
+    renames: (old_ticker, new_ticker) pairs, default config/ticker_changes.csv; see with_old_tickers.
     """
     from pyspark.sql import functions as F
+
+    sectors = with_old_tickers(sectors, ticker_changes() if renames is None else renames)
 
     if not 0 <= corr_threshold <= 1:
         raise ValueError("corr_threshold must be in [0,1]")

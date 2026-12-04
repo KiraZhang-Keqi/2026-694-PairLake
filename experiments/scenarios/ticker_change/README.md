@@ -111,11 +111,13 @@ for v in yf_splitadj_survivors yf_clean_survivors; do
   $X spark-submit spark_jobs/adjust_prices.py --variant $v --start 2022-01-01 --end 2024-12-31
   $X python warehouse/load_prices.py          --variant $v --start 2022-01-01 --end 2024-12-31
 done
-# 3. pairs: the dev tickers' prices only (the pair job needs every priced ticker in --sector-csv), and FB in the
-#    sector list for the run without mapping (same sector as META)
-$X -e SPARK_MASTER='local[4]' spark-submit spark_jobs/pair_variants.py --variant <v> \
-   --formation-start 2022-01-01 --formation-end 2022-12-31 --test-start 2023-01-01 --test-end 2024-12-31 \
-   --sector-csv <universe_dev.csv + FB row> --prices-root <dev-ticker copy of processed/prices> --curated-root s3a://lake/curated
+# 3. pairs (dev sector file; FB takes META's sector from config/ticker_changes.csv, so the run without mapping
+#    screens FB as its own security). Or trigger the pairlake_variants DAG with the same four dates.
+for v in yf_splitadj_survivors yf_clean_survivors; do
+  $X spark-submit spark_jobs/pair_variants.py --variant $v \
+     --formation-start 2022-01-01 --formation-end 2022-12-31 --test-start 2023-01-01 --test-end 2024-12-31 \
+     --sector-csv config/universe_dev.csv --prices-root s3a://lake/processed/prices --curated-root s3a://lake/curated
+done
 # 4. warehouse + impact + dashboard
 make curated VARIANT=yf_splitadj_survivors && make curated VARIANT=yf_clean_survivors && make impact && make summaries
 ```
