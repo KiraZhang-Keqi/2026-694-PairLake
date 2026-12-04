@@ -69,7 +69,7 @@ function reason(detail) {
 }
 
 // ------------------------------------------------------------------ state + api
-const state = { source: localGet("source"), meta: null };
+const state = { source: localGet("source"), window: localGet("window"), meta: null };
 function localGet(k) { try { return localStorage.getItem(`pairlake.${k}`); } catch { return null; } }
 function localSet(k, v) { try { v == null ? localStorage.removeItem(`pairlake.${k}`) : localStorage.setItem(`pairlake.${k}`, v); } catch { /* private mode */ } }
 
@@ -77,6 +77,7 @@ async function api(path, params = {}) {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, v);
   if (state.source) q.set("source", state.source);
+  if (state.window && !q.has("window")) q.set("window", state.window);
   const res = await fetch(`/api/${path}?${q}`);
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || res.statusText);
@@ -349,7 +350,9 @@ async function pageStories(id) {
 
   const parts = [`<b>${plural(d.n_flip, "pair")}</b> change${d.n_flip === 1 ? "s" : ""} trade decision between the two versions${d.touched ? ` (${d.touched} pairs exposed to a logged data issue)` : ""}.`];
   if (A.traded !== B.traded) parts.push(`Pairs reaching trading: <b>${A.traded} → ${B.traded}</b>.`);
-  if (A.sharpe != null && B.sharpe != null) parts.push(`Average Sharpe of traded pairs ${B.sharpe < A.sharpe ? "falls" : "rises"} from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b>.`);
+  if (A.sharpe != null && B.sharpe != null) parts.push(Math.abs(B.sharpe - A.sharpe) < SAME
+    ? `Average Sharpe of traded pairs is unchanged at <b>${fmt(B.sharpe)}</b>.`
+    : `Average Sharpe of traded pairs ${B.sharpe < A.sharpe ? "falls" : "rises"} from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b>.`);
   const big = d.moved[0];
   if (big && Math.abs(big.d_sharpe) > 0.2) parts.push(`Largest silent change: <b class="mono">${esc(big.pair_id)}</b>, Sharpe ${fmt(big.sharpe_a)} → ${fmt(big.sharpe_b)}, return ${pct(big.total_return_a)} → ${pct(big.total_return_b)}.`);
 
@@ -874,13 +877,36 @@ async function route() {
       setTimeout(() => { if (state.page === key && !tour.key) startTour(key); }, 400);
     }
   } catch (e) {
-    $app().innerHTML = `<div class="error"><b>Something went wrong.</b> ${esc(e.message)}</div>`;
+    $app().innerHTML = /not screened in this formation window/.test(e.message)
+      ? `<div class="notice"><b>Not in this window.</b> ${esc(arg)} was not screened in the selected formation window (one of its stocks had no prices then). Pick another window in the status bar.</div>`
+      : `<div class="error"><b>Something went wrong.</b> ${esc(e.message)}</div>`;
   }
+}
+
+// formation windows: one pair is screened once per window; pages show one window at a time
+function period(a, b) {
+  if (!a || !b) return "–";
+  const [ya, ma, da] = a.split("-"), [yb, mb, db] = b.split("-");
+  if (ma === "01" && da === "01" && mb === "12" && db === "31") return ya === yb ? ya : `${ya}–${yb.slice(2)}`;
+  if (ya === yb && ma === "07" && da === "01" && mb === "12" && db === "31") return `${ya} H2`;
+  if (ya === yb && ma === "01" && da === "01" && mb === "06" && db === "30") return `${ya} H1`;
+  return `${a.slice(0, 7)} → ${b.slice(0, 7)}`;
+}
+function windowLabel(w) { return `Formation ${period(w.formation_start, w.formation_end)} · Test ${period(w.test_start, w.test_end)}`; }
+function windowPicker(m) {
+  const ws = m.windows || [];
+  if (ws.length < 2) return "";
+  const cur = state.window || m.window;
+  return `<span class="win">Window<select id="win-sel" aria-label="Formation window">${ws.map((w) =>
+    `<option value="${esc(w.formation_end)}" ${w.formation_end === cur ? "selected" : ""}
+      title="Formation ${esc(w.formation_start)} → ${esc(w.formation_end)}, test ${esc(w.test_start || "–")} → ${esc(w.test_end || "–")}">${esc(windowLabel(w))} · ${w.pairs.toLocaleString()} pairs</option>`).join("")}</select></span>`;
 }
 
 async function loadMeta() {
   state.meta = await api("meta");
   if (state.source && !state.meta.sources.includes(state.source)) { state.source = null; localSet("source", null); }
+  const wins = (state.meta.windows || []).map((w) => w.formation_end);
+  if (!wins.includes(state.window)) { state.window = state.meta.window || null; localSet("window", null); }
   const b = document.getElementById("source-badge");
   const srcs = state.meta.sources;
   b.innerHTML = state.meta.source
@@ -888,10 +914,14 @@ async function loadMeta() {
   const m = state.meta;
   document.getElementById("statusbar").innerHTML = m.source ? `
     <span class="${m.source === "demo" ? "warn" : ""}">Environment<b>${m.source === "demo" ? "Demo · synthetic pair results" : "Warehouse"}</b></span>
+    ${windowPicker(m)}
     <span>Data versions<b>${m.variants.length}</b></span>
     <span>Risk scenarios<b>${m.scenarios.filter((x) => x.scenario_id !== "hero").length}</b></span>
     <span>As of<b>${esc((m.refreshed_at || "").slice(0, 16).replace("T", " "))} UTC</b></span>
     <span>Metadata<b class="${m.meta_live ? "live" : "snap"}">${m.meta_live ? "Live" : "Snapshot"}</b></span>` : "";
+  document.getElementById("win-sel")?.addEventListener("change", (e) => {
+    state.window = e.target.value; localSet("window", state.window); state.pairs = null; route();
+  });
   document.getElementById("src-btn")?.addEventListener("click", () => {
     if (srcs.length < 2) return;
     state.source = srcs[(srcs.indexOf(state.meta.source) + 1) % srcs.length];

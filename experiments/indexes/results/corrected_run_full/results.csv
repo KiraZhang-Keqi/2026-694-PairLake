@@ -1,0 +1,4 @@
+query_id,query_name,no_index_ms,with_index_ms,speedup
+Q1_point,Point lookup by ticker and trade date,0.9,0.89,1.01
+Q2_range,Date range aggregation across securities,29.32,4.53,6.47
+Q3_join,Date range joined to security dimension,33.79,18.06,1.87

@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data dashboard
+.PHONY: up down reset logs ps check smoke meta warehouse curated impact summaries demo-data demo dashboard
 .PHONY: up down reset logs ps check smoke meta bench-row-col idempotency-june idempotency-backfill failure-tests
 
 COMPOSE = docker compose -f infra/docker-compose.yml
@@ -71,6 +71,12 @@ snapshot-restore:
 # #9: mock pair results in /opt/warehouse/demo.duckdb, so the dashboard runs before #39-#43 land
 demo-data:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/mock_data.py
+
+# Isolated synthetic demo; does not start the Airflow/Spark DAG or use the shared warehouse.
+demo:
+	PAIRLAKE_ENV_FILE=.env.example docker compose --env-file infra/.env.example -f infra/docker-compose.yml -p pairlake-issue60-demo run --rm --build demo-generator
+	PAIRLAKE_ENV_FILE=.env.example docker compose --env-file infra/.env.example -f infra/docker-compose.yml -p pairlake-issue60-demo up -d --build demo-dashboard
+	@echo "Synthetic demo: http://localhost:8502/#/stories/hero"
 
 # rebuild + restart only the dashboard service (http://localhost:8501)
 dashboard:

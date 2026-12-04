@@ -15,12 +15,14 @@ with the failed date range (date_from/date_to), so every failure is an issue #69
 `issue_per_row` (price_jump) write one row per (ticker, trade_date) instead.
 Quarantined rows carry dq_result_id = that row's result_id.
 """
+import os
+
 import pandas as pd
 
 from dq import meta_log
 from dq.checks import is_spark
 
-LAKE = "s3a://lake"  # Spark; pandas writers use s3fs with the bucket path
+LAKE = os.getenv("PAIRLAKE_LAKE_ROOT", "s3a://lake").rstrip("/")
 
 
 class DQBlocked(Exception):
@@ -32,7 +34,8 @@ class DQBlocked(Exception):
 
 def raw_quarantine(dataset, source, ingest_dt):
     """quarantine/raw/<dataset>/source=<source>/dt=<ingestion date>/<check_name>/ (raw.md)."""
-    return lambda check: f"s3://lake/quarantine/raw/{dataset}/source={source}/dt={ingest_dt}/{check.name}/"
+    root = LAKE.replace("s3a://", "s3://", 1)
+    return lambda check: f"{root}/quarantine/raw/{dataset}/source={source}/dt={ingest_dt}/{check.name}/"
 
 
 def staging_quarantine(variant_id):
@@ -136,11 +139,15 @@ def _drop(df, failed, key_cols):
     return df.drop(index=failed.index)
 
 
+def empty_summary(rows_in=None):
+    return {"rows_in": rows_in, "rows_quarantined": 0, "rows_fixed": 0, "results": []}
+
+
 def apply_checks(df, checks, *, run_id, dataset_id, variant_id=None, quarantine=None, ticker_col="ticker",
                  date_col="trade_date", key_cols=("ticker", "trade_date"), partition_col="dt", window=None):
     """Run checks in order on df; returns (df after quarantine/fix, summary dict). Raises DQBlocked.
     window=(start, end) (Spark): quarantine partitions of that window that a check no longer fills are removed."""
-    summary = {"rows_in": None, "rows_quarantined": 0, "rows_fixed": 0, "results": []}
+    summary = empty_summary()
     for check in checks:
         res = check.run(df)
         if summary["rows_in"] is None:

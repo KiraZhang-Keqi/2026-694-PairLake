@@ -26,6 +26,7 @@ DAYS = [D(2024, 6, d) for d in (3, 4, 5, 6, 7, 10, 11, 12, 13, 14)]
 START, END = DAYS[0], DAYS[-1]
 AT = pd.Timestamp("2024-07-01", tz="UTC")
 VID = "yf_clean_pit"
+RENAME = D(2024, 6, 10)  # OLDX -> NEWX, inside the window (FB -> META is outside it)
 
 
 class Recorder:
@@ -60,9 +61,11 @@ def raw_rows():
         if day not in (D(2024, 6, 6), D(2024, 6, 7)):
             add("GAP2", day, 20.0 + i / 10)                  # 2 missing days: stay missing
         add("SPLT", day, 50.0 + i / 10)                      # 2:1 on 06-07, served split-adjusted
+        add("SPIN", day, 60.0 + i / 10)                      # spin-off on 06-07 (yfinance: split 1.25), -20 % unadjusted
         add("JUMP", day, {3: 45.0, 7: 90.0}.get(i, 30.0))    # +50 % on 06-06, +200 % on 06-12 (and back)
         add("REAL", day, 10.0 if i < 4 else 16.0)            # +60 % on 06-07, reviewed as a real move
         add("DEAD", day, 5.0 + i / 10)                       # delisted 06-11
+        add("OLDX" if day < RENAME else "NEWX", day, 40.0 + i / 10)  # symbol change OLDX -> NEWX on 06-10
     add("GAP1", DAYS[0], 99.0, at=AT - pd.Timedelta(days=1))  # superseded by the later ingestion
     add("GAP1", DAYS[1], 10.1)                                # exact duplicate
     add("NDAT", None, 1.0)                                    # null trade_date (two rows: none may vanish)
@@ -84,7 +87,8 @@ def build_lake(lake):
     put(lake, "raw/prices/source=yfinance/dt=2024-07-01", pd.DataFrame(raw_rows()), SCHEMA)
     ts = pa.timestamp("us", tz="UTC")
     put(lake, "raw/corporate_actions/source=yfinance/dt=2024-07-01",
-        pd.DataFrame([dict(ticker="SPLT", ex_date=D(2024, 6, 7), action_type="split", value=2.0, ingested_at=AT)]),
+        pd.DataFrame([dict(ticker="SPLT", ex_date=D(2024, 6, 7), action_type="split", value=2.0, ingested_at=AT),
+                      dict(ticker="SPIN", ex_date=D(2024, 6, 7), action_type="split", value=1.25, ingested_at=AT)]),
         pa.schema([("ticker", pa.string()), ("ex_date", pa.date32()), ("action_type", pa.string()),
                    ("value", pa.float64()), ("ingested_at", ts)]))
     put(lake, "raw/securities/source=manual/dt=2024-07-01",
@@ -92,7 +96,8 @@ def build_lake(lake):
         pa.schema([("ticker", pa.string()), ("successor_ticker", pa.string()), ("is_delisted", pa.bool_()),
                    ("delist_date", pa.date32())]))
     put(lake, "raw/ticker_changes/source=manual/dt=2024-07-01",
-        pd.DataFrame([dict(old_ticker="FB", new_ticker="META", change_date=D(2022, 6, 9))]),
+        pd.DataFrame([dict(old_ticker="FB", new_ticker="META", change_date=D(2022, 6, 9)),
+                      dict(old_ticker="OLDX", new_ticker="NEWX", change_date=RENAME)]),
         pa.schema([("old_ticker", pa.string()), ("new_ticker", pa.string()), ("change_date", pa.date32())]))
     (lake / "reviews.csv").write_text("ticker,trade_date,verdict,evidence\nREAL,2024-06-07,real_move,selftest\n"
                                       "JUMP,2024-06-06,unconfirmed,selftest\n")
@@ -178,6 +183,23 @@ def full(lake):
         c = rec.checks[r.dq_result_id - 1]
         assert (c["ticker"], c["date_from"]) == (r.ticker, r.trade_date)
 
+    # ticker change (#75), mapping on: one continuous NEWX history, one ticker_change issue with action fix
+    old_days = [d for d in DAYS if d < RENAME]
+    tc = [c for c in rec.checks if c["check_name"] == "ticker_change" and not c["passed"]]
+    assert [(c["ticker"], c["action"], c["rows_failed"], c["date_from"], c["date_to"]) for c in tc] == \
+        [("NEWX", "fix", len(old_days), old_days[0], old_days[-1])], tc
+    assert tc[0]["detail"]["old_ticker"] == "OLDX" and tc[0]["detail"]["mapped"] is True
+    nx = px.loc["NEWX"]
+    assert list(nx.index) == DAYS and "OLDX" not in px.index.get_level_values(0)
+    assert set(nx.loc[old_days, "source_ticker"]) == {"OLDX"} and nx.ret_1d.abs().max() < 0.01  # no break at the rename
+
+    # corporate_action: every split / spin-off day of an adjusting profile is recorded as fixed (#25)
+    ca = [c for c in rec.checks if c["check_name"] == "corporate_action" and not c["passed"]]
+    assert sorted((c["ticker"], c["date_from"], c["action"]) for c in ca) == \
+        [("SPIN", D(2024, 6, 7), "fix"), ("SPLT", D(2024, 6, 7), "fix")], ca
+    assert px.loc["SPIN"].ret_1d.abs().max() < 0.01
+    print("corporate_action OK (adjusted profile: split and spin-off logged as fix)")
+
     # raw profile: NVDA-style fake drop stays in, logged once as split_not_adjusted
     with patched(lake, Recorder()) as rec:
         assert both(*window, vid="yf_raw_survivors") == (0, 0), rec.runs
@@ -185,6 +207,18 @@ def full(lake):
     assert r.loc[("SPLT", D(2024, 6, 7)), "ret_1d"] < -0.45
     split = [c for c in rec.checks if (c.get("detail") or {}).get("reason") == "split_not_adjusted" and not c["passed"]]
     assert [(c["ticker"], c["date_from"]) for c in split] == [("SPLT", D(2024, 6, 7))]
+    # the spin-off moves the unadjusted price < 40 %: no price_jump, so corporate_action is its only issue (warn);
+    # the 2:1 split is already a price_jump and is not logged twice
+    assert -0.25 < r.loc[("SPIN", D(2024, 6, 7)), "ret_1d"] < -0.15
+    ca = [c for c in rec.checks if c["check_name"] == "corporate_action" and not c["passed"]]
+    assert [(c["ticker"], c["date_from"], c["action"]) for c in ca] == [("SPIN", D(2024, 6, 7), "warn")], ca
+
+    # ticker change, mapping off: two separate histories, same issue logged with action warn
+    tc = [c for c in rec.checks if c["check_name"] == "ticker_change" and not c["passed"]]
+    assert [(c["ticker"], c["action"], c["rows_failed"]) for c in tc] == [("NEWX", "warn", len(old_days))], tc
+    assert tc[0]["detail"]["mapped"] is False
+    assert list(r.loc["OLDX"].index) == old_days and list(r.loc["NEWX"].index) == [d for d in DAYS if d >= RENAME]
+    print("ticker change OK (mapped: fix, one history; not mapped: warn, two histories)")
 
     # re-run with stale partitions: inside the window removed, outside kept
     stale = [f"{p}/variant_id={VID}{c}" for p, c in (("processed/prices", ""), ("processed/prices_clean", ""),

@@ -89,6 +89,19 @@ OTC prices (SIVB 106.04 → 0.40 on 2023-03-28), so staging must cut them at `de
 
 We paced the run at 40 tickers per hour, below the reported 50; the limit itself was not probed.
 
+**December 2021 lookback (2026-12-04).** A download that starts on the first day of the window leaves the first `ret_1d`
+empty: with Tiingo from 2022-01-03, both Tiingo variants had no return on 2022-01-03 while the yfinance variants (from 2020)
+had one. Every pair correlation then used one day less, enough to flip pairs at the 0.8 gate (formation 2022: AEIS:APH
+Tiingo 0.8026 vs. yfinance 0.7997, AWK:ES 0.7993 vs. 0.8008; without that day the two sources give the same value).
+Fix: `--start 2021-12-01 --end 2021-12-31` for the 177 tickers listed by then (3,884 rows, raw `dt=2026-12-03` and
+`dt=2026-12-04`); `adjust_prices.py` reads 30 days of lookback, so re-staging 2022 fills the return. After the rerun
+0 of 7,920 shared pairs differ in stage between `tiingo_clean_survivors` and `yf_clean_survivors`.
+Any new source or window needs at least one trading day before its first date.
+
+Long paced runs: the 1 h pause between batches stops while the Mac sleeps (`caffeinate -i` does not prevent sleep on
+battery with the lid closed), so keep it on power. A re-run of missing tickers on the same day and window overwrites
+the earlier files (`part-<window>-000`), so give it another `--dt` / run date.
+
 ## Throughput (yfinance)
 
 100 dev-universe tickers × 5 years (2020-01-01 → 2024-12-31), batches of 50, 2 s sleep between batches, the same

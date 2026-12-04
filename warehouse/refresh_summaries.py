@@ -90,7 +90,7 @@ def ensure_meta_tables(con):
         CREATE TABLE IF NOT EXISTS meta_dq_issue_impact (impact_id BIGINT, issue_id BIGINT, variant_id VARCHAR,
             baseline_variant_id VARCHAR, pair_id VARCHAR, ticker VARCHAR, overlap_days INTEGER,
             stage_affected VARCHAR, stage_before VARCHAR, stage_after VARCHAR, sharpe_before DOUBLE,
-            sharpe_after DOUBLE, verdict_changed BOOLEAN, run_id VARCHAR);""")
+            sharpe_after DOUBLE, verdict_changed BOOLEAN, run_id VARCHAR, formation_end DATE);""")
 
 
 def load_scenarios(con):
@@ -124,6 +124,8 @@ def refresh(con, source, timings=None):
     """Steps 2-4 on a connection whose meta_* tables are in place; returns {table: rows}."""
     apply_ddl(con)
     ensure_meta_tables(con)
+    # a meta database (or demo snapshot) from before the column existed: no window known for its impact rows
+    con.execute("ALTER TABLE meta_dq_issue_impact ADD COLUMN IF NOT EXISTS formation_end DATE")
     # meta.<table> views over the snapshot: the dashboard runs the same SQL against live PostgreSQL or this file
     con.execute("CREATE SCHEMA IF NOT EXISTS meta")
     for t in META_TABLES:

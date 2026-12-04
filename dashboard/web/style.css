@@ -77,11 +77,15 @@ b, strong { font-weight: 600; }
 .statusbar b { color: var(--text-2); font-weight: 600; margin-left: 4px; }
 .statusbar .warn, .statusbar .warn b { color: var(--b); }
 .statusbar span + span { padding-left: 18px; border-left: 1px solid var(--border); }
+.statusbar .win select { margin-left: 6px; font: inherit; font-weight: 600; color: var(--accent);
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 2px; padding: 1px 4px; height: 20px;
+  max-width: 420px; cursor: pointer; }
 
 /* ---------------------------------------------------------------- page */
 .page { max-width: 1320px; margin: 0 auto; padding: 22px 24px 60px; }
 .loading { color: var(--muted); padding: 60px 0; text-align: center; }
 .error { border-top: 2px solid var(--critical); padding: 12px 0; color: var(--critical); }
+.notice { border-top: 2px solid var(--accent); padding: 12px 0; color: var(--text-2); }
 
 .ph { margin: 0 0 18px; }
 .crumb { font-size: 12px; font-weight: 600; color: var(--b); margin-bottom: 4px; }

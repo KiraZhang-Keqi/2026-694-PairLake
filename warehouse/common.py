@@ -11,7 +11,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 
 DDL = ROOT / "warehouse" / "ddl.sql"
-LAKE = "s3://lake"
+LAKE = os.getenv("PAIRLAKE_LAKE_ROOT", "s3a://lake").rstrip("/").replace("s3a://", "s3://", 1)
 
 
 def db_path():
@@ -32,6 +32,44 @@ def connect(path=None, s3=True):
 
 def apply_ddl(con):
     con.execute(DDL.read_text())
+    drop_fact_price_pk(con)
+
+
+def in_transaction(con):
+    """True inside an explicit BEGIN. Outside one every statement gets its own transaction id; a failed nested BEGIN
+    would abort the caller's transaction, so this is checked instead of tried."""
+    txid = "SELECT txid_current()"
+    return con.execute(txid).fetchall() == con.execute(txid).fetchall()
+
+
+def drop_fact_price_pk(con):
+    """Files created before 2026-11-29 have a PRIMARY KEY on fact_daily_price; DuckDB cannot drop a constraint, so the
+    table is rebuilt (rows sorted by the key). The file only shrinks after a compacting copy (snapshot export).
+
+    All-or-nothing: if the process dies mid-way, the old table stays as it was. Without that, a stop after the rename
+    left an empty fact_daily_price without a key, which the next run took as already migrated. Runs inside the
+    caller's transaction when there is one (init_db), else in its own."""
+    # fetchall, not fetchone: DuckDB 2 refuses con.register() while a result is half read
+    [(has_pk,)] = con.execute("""SELECT count(*) FROM duckdb_constraints()
+                             WHERE table_name = 'fact_daily_price' AND constraint_type = 'PRIMARY KEY'""").fetchall()
+    if not has_pk:
+        return False
+    own = not in_transaction(con)
+    if own:
+        con.execute("BEGIN")
+    try:
+        con.execute("ALTER TABLE fact_daily_price RENAME TO fact_daily_price__pk")
+        con.execute(DDL.read_text())
+        con.execute("""INSERT INTO fact_daily_price SELECT * FROM fact_daily_price__pk
+                       ORDER BY variant_key, security_key, date_key""")
+        con.execute("DROP TABLE fact_daily_price__pk")
+        if own:
+            con.execute("COMMIT")
+    except Exception:
+        if own:
+            con.execute("ROLLBACK")
+        raise
+    return True
 
 
 def lake_files(con, pattern):

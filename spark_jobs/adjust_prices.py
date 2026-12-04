@@ -7,6 +7,8 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
 
 1. ticker_mapping   `ticker` = new symbol for rows of an old symbol **before** its change_date (raw/ticker_changes);
                     `source_ticker` keeps the raw symbol. Off: ticker = source_ticker.
+                    Either way one `ticker_change` issue per change with old-symbol rows in the window (#75):
+                    major, fix when mapped, warn when the two histories stay apart.
 2. universe         securities = latest raw/securities snapshot (manual wins), matched on ticker or successor_ticker.
                     survivors: delisted securities dropped (logged `universe_filter`, not quarantined).
                     pit: rows after delist_date -> quarantine `after_delist`.
@@ -21,6 +23,10 @@ Job 2 of the staging pipeline (docs/contracts/staging.md). Per variant (config/v
                     Reviewed as `real_move` in config/price_jump_reviews.csv (#54): kept, warn, reason confirmed_move.
                     After a quarantined jump the next real row has ret_1d null: the move must not reappear there.
                     Split that day (raw profile): warn, reason split_not_adjusted.
+5b. corporate_action every split / spin-off day (raw/corporate_actions) not already logged as a price_jump: one issue
+                    per (ticker, day). fix when split_adjust (the adjustment of step 4 is the fix), warn when not.
+                    Without it a spin-off (EXC -> CEG 2022-02-02: -26 % unadjusted) is adjusted silently: below the
+                    40 % jump threshold, so no issue links its pairs to the adjustment.
 6. gap_policy       ffill_<n>: missing trading days in runs of <= n get a filled row (previous close, volume 0,
                     is_filled, ret_1d 0). ret_1d is recomputed afterwards.
 7. final checks     not_null (block), unique_key(ticker, trade_date) (block), high_low_consistent (warn).
@@ -36,12 +42,13 @@ import sys
 from pathlib import Path
 
 from pyspark.sql import Window, functions as F
+from pyspark.sql.utils import AnalysisException
 
 from dq import meta_log
 from dq.checks import Check, Expression, NotNull, PriceJump, UniqueKey
-from dq.runner import apply_checks, print_summary, staging_quarantine
+from dq.runner import apply_checks, empty_summary, print_summary, staging_quarantine
 from spark_jobs.common.gaps import find_gaps
-from spark_jobs.common.job import LAKE, latest_snapshot, parser, run, write_partitions
+from spark_jobs.common.job import LAKE, is_isolated_lake, latest_snapshot, parser, run, write_partitions
 
 PRICE_BASIS = {"yfinance": "split_adjusted_at_ingest", "tiingo": "unadjusted"}
 OUT_COLS = ["ticker", "source_ticker", "trade_date", "open", "high", "low", "close", "adj_close", "volume",
@@ -79,6 +86,32 @@ class ConfirmedMove(PriceJump):
         return {**super().describe(), "split_on_day": False, "reason": "confirmed_move"}
 
 
+class CorporateAction(Check):
+    """Split or spin-off day (split_on_day) whose return did not trip the price-jump threshold: records the adjustment
+    (spin-offs and small splits move the unadjusted price < 40 %, so nothing else logs them)."""
+
+    name = "corporate_action"
+    issue_per_row = True
+
+    def __init__(self, threshold, **kw):
+        super().__init__(**kw)
+        self.threshold = threshold
+
+    def failed_spark(self, df):
+        big = F.coalesce(F.abs(F.col("ret_1d")) > self.threshold, F.lit(False))
+        return df.where(F.coalesce(F.col("split_on_day"), F.lit(False)) & ~big)
+
+    def fix(self, df):
+        return df  # the adjustment (step 4) already happened; this check records it
+
+    def describe(self):
+        return {"threshold": self.threshold, "reason": "adjusted" if self.action == "fix" else "not_adjusted"}
+
+    def spark_reason(self):
+        return F.format_string("split/spin-off day, split_factor %.4f, ret_1d %+.4f",
+                               F.col("split_factor"), F.coalesce(F.col("ret_1d"), F.lit(float("nan"))))
+
+
 class UniverseFilter(Check):
     """survivors mode: rows of delisted securities are removed by design; logged, not quarantined."""
 
@@ -101,6 +134,35 @@ def securities_lookup(spark):
     w = Window.partitionBy("key").orderBy("prio")
     return (keys.withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
             .select("key", F.col("ticker").alias("security_ticker"), "is_delisted", "delist_date"))
+
+
+def log_ticker_changes(spark, win, run_id, vid, mapped, rows_checked):
+    """#75: one `ticker_change` issue per known symbol change (raw/ticker_changes) with rows of the old symbol before
+    its change_date in the window. With ticker_mapping on the rows were relabelled to the new symbol, so the
+    security has one continuous history: action `fix`. Off: old and new symbol stay two shorter histories and pairs
+    with the new symbol lose the years before the change: action `warn`. Logged with the new symbol as ticker, so
+    dq/impact.py links the issue to that security's pairs. No ticker-change list ingested yet: nothing is logged."""
+    try:
+        ch = latest_snapshot(spark, f"{LAKE}/raw/ticker_changes/").select("old_ticker", "new_ticker", "change_date")
+    except AnalysisException:
+        return
+    hits = (win.join(F.broadcast(ch), (win.source_ticker == ch.old_ticker) & (win.trade_date < ch.change_date))
+            .groupBy("old_ticker", "new_ticker", "change_date")
+            .agg(F.count(F.lit(1)).alias("rows"), F.min("trade_date").alias("d0"), F.max("trade_date").alias("d1"))
+            .orderBy("new_ticker").collect())
+    action = "fix" if mapped else "warn"
+    if not hits:
+        meta_log.log_check(run_id, "staging.prices", "ticker_change", "major", action, True, variant_id=vid,
+                           rows_checked=rows_checked, rows_failed=0)
+        return
+    for h in hits:
+        meta_log.log_check(
+            run_id, "staging.prices", "ticker_change", "major", action, False, variant_id=vid,
+            rows_checked=rows_checked, rows_failed=h.rows, ticker=h.new_ticker, date_from=h.d0, date_to=h.d1,
+            detail={"old_ticker": h.old_ticker, "new_ticker": h.new_ticker, "change_date": str(h.change_date),
+                    "mapped": mapped,
+                    "effect": f"{h.old_ticker} rows relabelled {h.new_ticker}: one continuous history" if mapped
+                    else f"{h.old_ticker} and {h.new_ticker} kept apart: {h.new_ticker} history starts {h.change_date}"})
 
 
 def real_moves(spark, path=None):
@@ -178,11 +240,17 @@ def fill_gaps(df, calendar, max_days):
 def main(argv=None):
     p = parser(__doc__.splitlines()[0])
     p.add_argument("--lookback-days", type=int, default=30)
+    p.add_argument("--disable-dq", action="store_true", help="skip DQ checks for an isolated experiment")
     args = p.parse_args(argv)
+    if args.disable_dq and not is_isolated_lake(LAKE):
+        p.error("--disable-dq requires a PAIRLAKE_LAKE_ROOT under s3a://lake/tmp/")
 
     def body(spark, variant, run_id, start, end):
         vid, source = variant["variant_id"], variant["source"]
         soft = "quarantine" if variant["dq_exclusions"] else "warn"
+        if args.disable_dq and (variant["dq_exclusions"] or variant["gap_policy"] != "none"
+                                or variant["universe_mode"] != "survivors"):
+            raise ValueError("--disable-dq requires survivors, dq_exclusions=false, and gap_policy=none")
         quarantine = staging_quarantine(vid)
         fill_days, calendar = 0, None
         if variant["gap_policy"].startswith("ffill_"):
@@ -211,14 +279,16 @@ def main(argv=None):
         else:
             df = df.withColumn("ticker", F.col("source_ticker"))
         n_mapped = df.where(F.col("ticker") != F.col("source_ticker")).count()
+        log_ticker_changes(spark, df.where(in_window), run_id, vid, variant["ticker_mapping"], rows_in)
 
         # 2. universe
         sec = securities_lookup(spark)
         df = df.join(F.broadcast(sec), df.ticker == sec.key, "left").drop("key")
         unknown = [r.ticker for r in df.where(F.col("security_ticker").isNull()).select("ticker").distinct().collect()]
-        meta_log.log_check(run_id, "staging.prices", "security_unknown", "minor", "warn", not unknown,
-                           variant_id=vid, rows_checked=None, rows_failed=len(unknown),
-                           detail={"tickers": sorted(unknown)})
+        if not args.disable_dq:
+            meta_log.log_check(run_id, "staging.prices", "security_unknown", "minor", "warn", not unknown,
+                               variant_id=vid, rows_checked=None, rows_failed=len(unknown),
+                               detail={"tickers": sorted(unknown)})
 
         # 3. split factors + traded (unadjusted) prices
         df = with_split_factors(df, split_events(spark), PRICE_BASIS[source])
@@ -261,10 +331,14 @@ def main(argv=None):
                                                      F.col("delist_date").cast("string"), F.col("security_ticker")),
                 severity="major", action=soft))
         win = win.withColumn("_native", (F.col("ticker") == F.col("source_ticker")).cast("int"))
-        win, summary = apply_checks(win, checks, run_id=run_id, dataset_id="staging.prices", variant_id=vid,
-                                    quarantine=quarantine, window=clear)
-        dropped_by_universe = next(r["rows_failed"] for r in summary["results"] if r["check"] in
-                                   ("universe_filter", "after_delist"))
+        if args.disable_dq:
+            summary = empty_summary(rows_in)
+            dropped_by_universe = win.where(F.coalesce(F.col("is_delisted"), F.lit(False))).count()
+        else:
+            win, summary = apply_checks(win, checks, run_id=run_id, dataset_id="staging.prices", variant_id=vid,
+                                        quarantine=quarantine, window=clear)
+            dropped_by_universe = next(r["rows_failed"] for r in summary["results"] if r["check"] in
+                                       ("universe_filter", "after_delist"))
         if variant["universe_mode"] == "survivors":  # removed by design: logged above (warn), no quarantine file
             win = win.where(~F.coalesce(F.col("is_delisted"), F.lit(False)))
         win = win.localCheckpoint()  # materialize: every later check would otherwise recompute the whole lineage
@@ -274,11 +348,16 @@ def main(argv=None):
                .select(*OUT_COLS, "split_on_day", "dt"))
         n_big = big.count()
         write_partitions(big, f"{LAKE}/processed/flags/big_moves/variant_id={vid}/", window=clear)
-        win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="_exempt", severity="major", action=soft),
-                                         ConfirmedMove(JUMP, severity="minor", action="warn"),
-                                         SplitDayJump(JUMP, severity="major", action="warn")],
-                                   run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine,
-                                   window=clear)
+        if args.disable_dq:
+            s_jump = empty_summary()
+        else:
+            win, s_jump = apply_checks(win, [PriceJump(JUMP, exempt_col="_exempt", severity="major", action=soft),
+                                             ConfirmedMove(JUMP, severity="minor", action="warn"),
+                                             SplitDayJump(JUMP, severity="major", action="warn"),
+                                             CorporateAction(JUMP, severity="major",
+                                                             action="fix" if variant["split_adjust"] else "warn")],
+                                       run_id=run_id, dataset_id="staging.prices", variant_id=vid, quarantine=quarantine,
+                                       window=clear)
         summary["results"] += s_jump["results"]
         rows_q = summary["rows_quarantined"] + s_jump["rows_quarantined"]
         win = win.localCheckpoint()
@@ -305,7 +384,10 @@ def main(argv=None):
                             spark_condition=lambda: (F.col("low") > F.least("open", "close"))
                             | (F.col("high") < F.greatest("open", "close")),
                             severity="minor", action="warn")]
-        out, s2 = apply_checks(out, final, run_id=run_id, dataset_id="staging.prices", variant_id=vid)
+        if args.disable_dq:
+            s2 = empty_summary()
+        else:
+            out, s2 = apply_checks(out, final, run_id=run_id, dataset_id="staging.prices", variant_id=vid)
         summary["results"] += s2["results"]
         print_summary(summary)
         rows_out, n_filled = out.count(), out.where("is_filled").count()

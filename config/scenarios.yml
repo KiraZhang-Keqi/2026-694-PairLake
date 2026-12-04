@@ -11,7 +11,7 @@ scenarios:
     title: "Stock split: unadjusted vs. split-adjusted prices"
     before: yf_raw_survivors
     after: yf_splitadj_survivors
-    checks: [price_jump]
+    checks: [price_jump, corporate_action]
     focus_pairs: ["AMD:AVGO", "AMD:NVDA"]
     story: "A 10:1 split looks like a -90 % day. Unadjusted prices break correlations in the formation window and fire fake signals in the test window."
   ticker:

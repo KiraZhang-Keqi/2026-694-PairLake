@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="260" viewBox="0 0 760 260" role="img" aria-labelledby="title desc">
+  <title id="title">Observed integrated staging and screening results</title>
+  <desc id="desc">Clean staging has 4,092 rows; unchecked and checked staging have 4,090 each. All 8,436 pairs in each variant were rejected for insufficient history.</desc>
+  <rect width="760" height="260" fill="#fff"/>
+  <g font-family="sans-serif" fill="#263238">
+    <text x="20" y="28" font-size="18" font-weight="bold">Integrated run: observed outcomes</text>
+    <text x="20" y="58" font-size="14">Staging rows</text>
+    <text x="20" y="96" font-size="14">Clean</text>
+    <text x="20" y="136" font-size="14">Injected, unchecked</text>
+    <text x="20" y="176" font-size="14">Injected, checked</text>
+    <text x="20" y="218" font-size="14">Each variant: 8,436 pairs rejected (insufficient history), 0 accepted.</text>
+    <text x="20" y="241" font-size="12">No backtests ran; metrics and trade counts are unavailable.</text>
+  </g>
+  <g fill="#3478a1">
+    <rect x="200" y="79" width="400" height="22"/>
+    <rect x="200" y="119" width="399.8" height="22"/>
+    <rect x="200" y="159" width="399.8" height="22"/>
+  </g>
+  <g font-family="sans-serif" font-size="14" fill="#263238">
+    <text x="610" y="96">4,092</text>
+    <text x="610" y="136">4,090</text>
+    <text x="610" y="176">4,090</text>
+  </g>
+</svg>
