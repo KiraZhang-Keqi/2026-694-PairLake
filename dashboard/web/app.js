@@ -21,6 +21,8 @@ const CHECK = {
   source_disagreement: "Two sources disagree", security_resolved: "Unknown security", date_resolved: "Unknown date",
   unique_key: "Duplicate rows", sector_coverage: "Sector missing", security_unknown: "Ticker not in security master",
   delisted_price_coverage: "No prices for a delisted stock",
+  corporate_action: "Split / spin-off adjustment", missing_days_pct: "Too many missing days",
+  row_count_gt: "Empty dataset",
 };
 const STAGE = { same_sector: "Same sector", correlated: "Correlated", cointegrated: "Cointegrated", traded: "Traded",
   not_in_universe: "Not in universe" };
