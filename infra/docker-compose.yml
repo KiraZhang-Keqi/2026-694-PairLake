@@ -3,7 +3,7 @@ name: pairlake
 x-airflow-common: &airflow-common
   build: ./docker/airflow
   image: pairlake-airflow:latest
-  env_file: .env
+  env_file: ${PAIRLAKE_ENV_FILE:-.env}
   user: "${AIRFLOW_UID:-50000}:0"
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -122,7 +122,7 @@ services:
   dashboard:
     build: ./docker/dashboard
     image: pairlake-dashboard:latest
-    env_file: .env
+    env_file: ${PAIRLAKE_ENV_FILE:-.env}
     environment:
       WAREHOUSE_DIR: /opt/warehouse
     ports:
@@ -135,7 +135,42 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  demo-generator:
+    profiles: ["demo"]
+    build:
+      context: ./docker/airflow
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        RUN pip install --no-cache-dir "numpy==2.4.6" "pandas==2.3.3" "duckdb==2.0.0" pyarrow PyYAML psycopg2-binary
+        RUN mkdir -p /opt/warehouse && chown 50000:0 /opt/warehouse && chmod 775 /opt/warehouse
+        USER 50000:0
+    image: pairlake-issue60-demo-generator:latest
+    working_dir: /opt/airflow
+    environment:
+      PYTHONPATH: /opt/airflow
+      DEMO_DIR: /opt/warehouse
+    volumes:
+      - ..:/opt/airflow:ro
+      - demo-warehouse:/opt/warehouse
+    entrypoint: ["python", "demo/run.py"]
+
+  demo-dashboard:
+    profiles: ["demo"]
+    build: ./docker/dashboard
+    image: pairlake-issue60-demo-dashboard:latest
+    environment:
+      DASHBOARD_DATA: demo
+      DEMO_DB: /opt/warehouse/issue60-demo.duckdb
+      WAREHOUSE_DB: /opt/warehouse/not-a-warehouse.duckdb
+    ports:
+      - "8502:8501"
+    volumes:
+      - ../dashboard:/opt/dashboard:ro
+      - demo-warehouse:/opt/warehouse:ro
+    restart: unless-stopped
+
 volumes:
   pgdata:
   miniodata:
   warehouse:   # DuckDB file(s), shared by Airflow (writer) and the dashboard (reader)
+  demo-warehouse:  # separate synthetic demo database
