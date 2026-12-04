@@ -8,6 +8,7 @@ Jobs resolve their variant with `get_variant(variant_id)`; every Spark job and l
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,7 +16,10 @@ import yaml
 
 from dq import meta_log
 
-VARIANTS_YML = Path(__file__).resolve().parents[1] / "config" / "variants.yml"
+VARIANTS_YML = Path(os.getenv(
+    "PAIRLAKE_VARIANTS_CONFIG",
+    str(Path(__file__).resolve().parents[1] / "config" / "variants.yml"),
+))
 FIELDS = ("source", "cleaning_profile", "universe_mode", "gap_policy", "split_adjust", "ticker_mapping",
           "dq_exclusions", "description")
 SOURCES = ("yfinance", "tiingo")

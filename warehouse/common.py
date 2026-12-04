@@ -11,7 +11,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 
 DDL = ROOT / "warehouse" / "ddl.sql"
-LAKE = "s3://lake"
+LAKE = os.getenv("PAIRLAKE_LAKE_ROOT", "s3a://lake").rstrip("/").replace("s3a://", "s3://", 1)
 
 
 def db_path():
