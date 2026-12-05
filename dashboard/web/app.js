@@ -591,9 +591,10 @@ async function issueDetail(id) {
       ${x.variant_id ? `<dt>Data version</dt><dd>${esc(vname(x.variant_id))}</dd>` : ""}
       ${x.quarantine_path ? `<dt>Quarantined rows</dt><dd><code>${esc(x.quarantine_path)}</code></dd>` : ""}
     </dl>
-    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Pairs exposed: ${new Set(d.impact.map((r) => r.pair_id)).size} · decisions changed: ${d.impact.filter((r) => r.verdict_changed).length}</div>
+    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Pairs exposed: ${new Set(d.impact.map((r) => r.pair_id)).size} · decisions changed: ${new Set(d.impact.filter((r) => r.verdict_changed).map((r) => r.pair_id)).size}</div>
       ${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
+        { label: "Compared with", html: (r) => esc(vname(r.baseline_variant_id)) },
         { label: "Hit during", html: (r) => esc(r.stage_affected === "screening" ? "screening (formation window)" : "trading (test window)") },
         { label: "With issue", html: (r) => `${esc(STAGE[r.stage_before] || r.stage_before)} <span class="muted mono">${fmt(r.sharpe_before)}</span>` },
         { label: "Issue handled", html: (r) => `${esc(STAGE[r.stage_after] || r.stage_after)} <span class="muted mono">${fmt(r.sharpe_after)}</span>` },
