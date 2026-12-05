@@ -13,10 +13,9 @@ def _logical_date(context):
 
 
 def _try_number(context):
-    task_instance = context.get("task_instance")
-    if task_instance is None:
-        return 1
-    return getattr(task_instance, "try_number", 1)
+    from dq.failure import attempted_try
+
+    return attempted_try(context.get("task_instance"))
 
 
 def _failure_status(context):
