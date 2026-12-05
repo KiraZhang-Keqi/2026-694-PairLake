@@ -271,7 +271,7 @@ async function pageHome() {
   } else {
     take.push("Data-quality impact on trading decisions has not been evaluated across data versions.");
   }
-  take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> runs failed or blocked` : "no failed runs"}` : ""}.`);
+  take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> ${k.bad === 1 ? "run" : "runs"} failed or blocked` : "no failed runs"}` : ""}.`);
 
   const risks = sc.filter((s) => s.scenario_id !== "hero")
     .map((s) => ({ ...s, c: o.scenarios[s.scenario_id] || { affected: 0, flipped: 0 } }))
@@ -294,7 +294,7 @@ async function pageHome() {
       stat("Pairs traded", B ? int(B.traded) : standalone ? int(standalone.traded) : "–",
         A ? `${int(A.traded)} uncontrolled` : standalone ? esc(standalone.variant_id) : ""),
       stat("DQ issues", int(o.issues), `${o.critical} critical`),
-      stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${k.bad} runs failed / blocked</span>` : "0 runs failed") : ""),
+      stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${plural(k.bad, "run")} failed / blocked</span>` : "0 runs failed") : ""),
     ])}</div>
 
     <div class="grid g-main" style="margin-top:28px">
