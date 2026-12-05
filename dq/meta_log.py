@@ -169,10 +169,34 @@ def log_run_start(task_id=None, *, variant_id=None, logical_date=None, dag_id="m
                                                status, git_sha)
                VALUES (%s, %s, %s, %s, %s, now(), 'running', %s)
                ON CONFLICT (run_id) DO UPDATE SET
+                   task_id = EXCLUDED.task_id,
                    started_at = now(), ended_at = NULL, status = 'running', variant_id = EXCLUDED.variant_id,
                    rows_in = NULL, rows_out = NULL, rows_quarantined = NULL, error = NULL,
                    git_sha = EXCLUDED.git_sha""",
             (run_id, dag_id, task_id, variant_id, _date(logical_date), _git_sha()),
+        )
+    return run_id
+
+
+def record_final_failure(run_id, *, task_id, status, error=None, variant_id=None, logical_date=None,
+                         dag_id="manual"):
+    """Mark a task's last attempt failed/blocked (Airflow failure callback).
+
+    If the job already logged this run_id as failed/blocked, its row (task name, rows,
+    error) is kept as is. A row still 'running' (process killed) is closed. With no
+    row at all (the task failed before logging) one is created under the Airflow task_id.
+    """
+    error = None if error is None else str(error)[:10000]
+    with connect().cursor() as cur:
+        cur.execute(
+            """INSERT INTO meta.pipeline_runs (run_id, dag_id, task_id, variant_id, logical_date, started_at,
+                                               ended_at, status, error, git_sha)
+               VALUES (%s, %s, %s, %s, %s, now(), now(), %s, %s, %s)
+               ON CONFLICT (run_id) DO UPDATE SET
+                   ended_at = now(), status = EXCLUDED.status,
+                   error = COALESCE(meta.pipeline_runs.error, EXCLUDED.error)
+               WHERE meta.pipeline_runs.status NOT IN ('failed', 'blocked')""",
+            (run_id, dag_id, task_id, variant_id, _date(logical_date), status, error, _git_sha()),
         )
     return run_id
 

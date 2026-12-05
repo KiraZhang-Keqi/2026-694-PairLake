@@ -30,6 +30,29 @@ class FailureHandlingTests(unittest.TestCase):
         TI.try_number = 3
         self.assertTrue(should_record_final_failure({"task_instance": TI()}))
 
+    def test_attempted_try_uses_the_attempt_that_just_failed(self):
+        from dq.failure import attempted_try, should_record_final_failure
+
+        class Task:
+            max_tries = 2
+
+        class TI:
+            # Airflow 2.9 inside a failure callback: try_number is already the next try.
+            task = Task()
+            try_number = 4
+            prev_attempted_tries = 3
+
+        self.assertEqual(attempted_try(TI()), 3)
+        self.assertTrue(should_record_final_failure({"task_instance": TI()}))
+
+        class TI210:
+            # Airflow 2.10+: no bump, prev_attempted_tries is not set.
+            task = Task()
+            try_number = 3
+
+        self.assertEqual(attempted_try(TI210()), 3)
+        self.assertEqual(attempted_try(None), 1)
+
     def test_record_final_failure_writes_metadata_once(self):
         from dq.failure import record_final_pipeline_failure
 
@@ -39,7 +62,8 @@ class FailureHandlingTests(unittest.TestCase):
         class TI:
             task = Task()
             task_id = "extract"
-            try_number = 3
+            try_number = 4
+            prev_attempted_tries = 3
 
         class Dag:
             dag_id = "pairlake_daily"
@@ -50,11 +74,8 @@ class FailureHandlingTests(unittest.TestCase):
             "exception": RuntimeError("network timeout"),
         }
 
-        fake_meta = MagicMock()
-        fake_meta.log_run_start.return_value = "pairlake_daily.extract.2024-06-10.3"
-        with patch("dq.meta_log.log_run_start", fake_meta.log_run_start), patch(
-            "dq.meta_log.log_run_end", fake_meta.log_run_end
-        ):
+        record = MagicMock(side_effect=lambda run_id, **_: run_id)
+        with patch("dq.meta_log.record_final_failure", record):
             run_id = record_final_pipeline_failure(
                 context,
                 logical_date="2024-06-10",
@@ -63,13 +84,41 @@ class FailureHandlingTests(unittest.TestCase):
                 status="failed",
             )
 
+        # Same run_id the extract job logged for its own last attempt (the DAG's --run-id).
         self.assertEqual(run_id, "pairlake_daily.extract.2024-06-10.3")
-        fake_meta.log_run_start.assert_called_once()
-        fake_meta.log_run_end.assert_called_once_with(
+        record.assert_called_once_with(
             "pairlake_daily.extract.2024-06-10.3",
+            task_id="extract",
+            variant_id="yf_raw_survivors",
+            logical_date="2024-06-10",
+            dag_id="pairlake_daily",
             status="failed",
             error="network timeout",
         )
+
+    def test_final_failure_sql_keeps_the_jobs_own_row(self):
+        import dq.meta_log as meta_log
+
+        cursor = MagicMock()
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(meta_log, "connect", return_value=conn), \
+                patch.object(meta_log, "_git_sha", return_value="abc"):
+            meta_log.record_final_failure(
+                "pairlake_daily.extract.2024-06-10.3", task_id="extract", status="blocked",
+                error="exit code 2", logical_date="2024-06-10", dag_id="pairlake_daily",
+            )
+        sql = cursor.execute.call_args[0][0]
+        self.assertIn("ON CONFLICT (run_id) DO UPDATE", sql)
+        self.assertIn("WHERE meta.pipeline_runs.status NOT IN ('failed', 'blocked')", sql)
+        update = sql.split("DO UPDATE SET", 1)[1]
+        self.assertNotIn("task_id", update)
+
+    def test_rerun_takes_over_the_run_id_task_name(self):
+        source = (ROOT / "dq" / "meta_log.py").read_text(encoding="utf-8")
+        start = source.index("def log_run_start(")
+        body = source[start:source.index("def record_final_failure(")]
+        self.assertIn("task_id = EXCLUDED.task_id", body)
 
     def test_tiingo_bad_url_retries_and_fails(self):
         try:
