@@ -177,7 +177,7 @@ function zSpecs(rows, issues, a, b) {
   const data = rows.map((r) => ({ ...r, variant: vname(r.variant_id), z: Math.max(-6, Math.min(6, r.zscore ?? NaN)) }))
     .filter((r) => !Number.isNaN(r.z));
   const color = { field: "variant", type: "nominal", title: null, scale: AB(a, b), sort: [vname(a), vname(b)] };
-  const x = { field: "trade_date", type: "temporal", title: null, axis: { format: "%b %Y", labelAngle: 0, tickCount: 8 } };
+  const x = { field: "trade_date", type: "temporal", title: null, axis: { format: "%b %Y", labelAngle: 0, tickCount: "month" } };
   const hover = { name: "hover", select: { type: "point", fields: ["trade_date"], nearest: true, on: "pointerover", clear: "pointerout" } };
   const marks = issues.map((m) => ({ ...m, what: `${cname(m.check)} · ${m.ticker}` }));
   const zchart = {
