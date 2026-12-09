@@ -1,0 +1,3 @@
+variant_id,formation_start,formation_end,test_start,test_end,funnel_pairs,traded_pairs,mean_sharpe,mean_total_return,total_trades
+yf_raw_survivors,2022-01-03,2023-12-29,2024-01-02,2024-12-31,7974,25,-0.30674989922215956,-0.021654814570103653,86
+yf_clean_pit,2022-01-03,2023-12-29,2024-01-02,2024-12-31,7984,26,-0.2940017578191251,-0.020839899460971922,90
