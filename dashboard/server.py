@@ -396,6 +396,9 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
     if run_day:
         r = r[r.day == run_day]
     keep = set(r.sort_values("started_at").groupby("task_id").run_id.last()) if latest else set(r.run_id)
+    if latest:  # a failure that a later retry or rerun fixed is no longer a problem
+        last = r.sort_values("started_at").groupby(["task_id", "variant_id"], dropna=False).tail(1).index
+        r = r[r.index.isin(last)]  # keeps newest-first order
     i = issues[issues.run_id.isin(keep)]
     if variant:
         i = i[(i.variant_id == variant) | i.variant_id.isna()]
