@@ -185,7 +185,7 @@ class DimSecurityScd2Tests(unittest.TestCase):
                 folder = Path(tmp) / "raw" / "securities" / f"source={source}" / f"dt={day}"
                 folder.mkdir(parents=True)
                 self.con.execute("COPY (SELECT ? AS name) TO ? (FORMAT PARQUET)",
-                                 [str(folder / "part.parquet"), value])
+                                 [value, str(folder / "part.parquet")])
             with patch.object(common, "LAKE", tmp):
                 selected = common.latest_snapshot(self.con, "securities", D(2024, 3, 15))
                 self.assertEqual(set(selected["name"]), {"manual-new", "sec-old"})
