@@ -1,0 +1,14 @@
+variant_id,action,gap_days,issues
+tiingo_clean_pit,fix,1,13
+tiingo_clean_pit,warn,111,1
+tiingo_clean_survivors,fix,1,10
+tiingo_clean_survivors,warn,111,1
+yf_clean_pit,fix,1,180
+yf_clean_pit,warn,2,5
+yf_clean_pit,warn,4,1
+yf_clean_survivors,fix,1,177
+yf_clean_survivors,warn,2,5
+yf_clean_survivors,warn,4,1
+yf_raw_survivors,warn,4,187
+,warn,1,1
+,warn,3,1
