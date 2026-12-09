@@ -1,0 +1,15 @@
+pair_id,stage_before,stage_after,reason_before,reason_after,corr_before,corr_after,pvalue_before,pvalue_after,sharpe_before,sharpe_after,trades_before,trades_after,return_before,return_after,linked_issues
+CNP:SRE,same_sector,traded,corr_below_threshold,,0.43,0.814,,0.0088,,0.025,,4,,-0.0001,price_jump SRE 2023-08-22
+AEE:EXC,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.636,0.831,,0.269,,,,,,,
+AEP:SRE,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.418,0.801,,0.3179,,,,,,,price_jump SRE 2023-08-22
+BAC:FRCB,not in universe,same_sector,,corr_below_threshold,,0.389,,,,,,,,,price_jump FRCB 2023-03-13; universe_filter FRCB 2022-01-03; universe_filter FRCB 2023-01-03; high_low_consistent FRCB 2023-12-11
+C:FRCB,not in universe,same_sector,,corr_below_threshold,,0.422,,,,,,,,,universe_filter FRCB 2023-01-03; price_jump FRCB 2023-03-13; high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2022-01-03
+FITB:FRCB,not in universe,same_sector,,corr_below_threshold,,0.46,,,,,,,,,high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2023-01-03; price_jump FRCB 2023-03-13; universe_filter FRCB 2022-01-03
+FRCB:JPM,not in universe,same_sector,,corr_below_threshold,,0.323,,,,,,,,,price_jump FRCB 2023-03-13; universe_filter FRCB 2023-01-03; high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2022-01-03
+FRCB:KEY,not in universe,same_sector,,corr_below_threshold,,0.579,,,,,,,,,high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2022-01-03; universe_filter FRCB 2023-01-03; price_jump FRCB 2023-03-13
+FRCB:PNC,not in universe,same_sector,,corr_below_threshold,,0.336,,,,,,,,,high_low_consistent FRCB 2023-12-11; price_jump FRCB 2023-03-13; universe_filter FRCB 2022-01-03; universe_filter FRCB 2023-01-03
+FRCB:USB,not in universe,same_sector,,corr_below_threshold,,0.418,,,,,,,,,universe_filter FRCB 2023-01-03; high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2022-01-03; price_jump FRCB 2023-03-13
+FRCB:WAL,not in universe,same_sector,,corr_below_threshold,,0.657,,,,,,,,,price_jump FRCB 2023-03-13; price_jump WAL 2023-05-05; universe_filter FRCB 2023-01-03; universe_filter FRCB 2022-01-03; high_low_consistent FRCB 2023-12-11; price_jump WAL 2023-03-13
+FRCB:WFC,not in universe,same_sector,,corr_below_threshold,,0.425,,,,,,,,,price_jump FRCB 2023-03-13; universe_filter FRCB 2022-01-03; high_low_consistent FRCB 2023-12-11; universe_filter FRCB 2023-01-03
+FRCB:ZION,not in universe,same_sector,,corr_below_threshold,,0.541,,,,,,,,,universe_filter FRCB 2022-01-03; high_low_consistent FRCB 2023-12-11; price_jump FRCB 2023-03-13; universe_filter FRCB 2023-01-03
+NI:SRE,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.42,0.806,,0.3898,,,,,,,price_jump SRE 2023-08-22

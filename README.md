@@ -133,5 +133,6 @@ detected or repaired the spike. Demo results are not investment evidence.
 - [Data variants](docs/variants.md) and [raw/staging handoff](docs/handoffs/raw_staging.md)
 - [Data contracts](docs/contracts/README.md) and [data-quality framework](dq/README.md)
 - [Lineage and decision flow](docs/lineage.md): where every dataset comes from and what each check does when it fails
+- [Platform-value scenarios](experiments/scenarios/README.md): split, source disagreement, missing days, ticker change, survivorship, headline
 - [Failure handling](docs/failure_handling.md)
 - [Contributing](CONTRIBUTING.md) and [project architecture map](Architecture%20Map.md)

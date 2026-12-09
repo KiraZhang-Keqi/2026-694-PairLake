@@ -1,0 +1,4 @@
+variant_id,check_name,severity,action,issues,tickers,rows_failed,passed_runs,example_result_id
+yf_clean_pit,after_delist,major,quarantine,4,2,939,0,1593
+yf_clean_pit,after_delist,major,warn,0,0,0,1,
+yf_clean_survivors,universe_filter,minor,warn,7,2,2111,0,1718
