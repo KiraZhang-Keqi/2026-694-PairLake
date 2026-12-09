@@ -1,0 +1,5 @@
+pair_id,variant_id,split_day,hedge_ratio,z_day_before,z_split_day,max_abs_z_after_split,days_abs_z_gt_entry_after,entries_2024,pnl_split_day,sharpe_2024_simplified
+AMD:NVDA,yf_raw_survivors,2024-06-10,0.39,-1.14,6.18,6.18,19,3,0.8488,0.595
+AMD:NVDA,yf_splitadj_survivors,2024-06-10,0.39,-1.14,-1.75,2.57,18,4,-0.0488,-0.437
+AMD:AVGO,yf_raw_survivors,2024-07-15,0.672,0.24,7.25,7.25,36,6,0.0,-0.055
+AMD:AVGO,yf_splitadj_survivors,2024-07-15,0.672,0.24,0.01,4.0,28,6,-0.0,-0.327

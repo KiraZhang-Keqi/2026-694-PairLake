@@ -1,0 +1,3 @@
+variant_id,screened,correlated,cointegrated,traded,avg_sharpe,median_return,trades
+yf_raw_survivors,7974,156,25,25,-0.30674989922215956,-0.021654814570103653,86
+yf_splitadj_survivors,7974,160,26,26,-0.2940017578191251,-0.020839899460971922,90

@@ -1,0 +1,5 @@
+pair_id,stage_before,stage_after,reason_before,reason_after,corr_before,corr_after,pvalue_before,pvalue_after,sharpe_before,sharpe_after,trades_before,trades_after,return_before,return_after,linked_issues
+CNP:SRE,same_sector,traded,corr_below_threshold,,0.43,0.814,,0.0088,,0.025,,4,,-0.0001,price_jump SRE 2023-08-22
+AEE:EXC,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.636,0.831,,0.269,,,,,,,
+AEP:SRE,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.418,0.801,,0.3179,,,,,,,price_jump SRE 2023-08-22
+NI:SRE,same_sector,correlated,corr_below_threshold,coint_pvalue_above_threshold,0.42,0.806,,0.3898,,,,,,,price_jump SRE 2023-08-22
