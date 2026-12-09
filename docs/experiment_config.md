@@ -36,7 +36,7 @@ variants or runs must not be added as if they were distinct observations.
 | [Source survey #18](sources.md) | Varies by survey; see [survey script](../experiments/source_survey/survey.py) and source report | Unknown | Source samples, not a single warehouse dataset; Spark and Docker settings for the recorded surveys unknown |
 | [Prototype #66](../prototype/FINDINGS.md) | Price row count unknown; 20 tickers, 37 pairs | Unknown | yfinance 2019-01-02 to 2026-09-30; runtime resource settings unknown |
 | Partitioning, skew and joins [#50](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/50)/[#52](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/52)/[#56](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/56) | Unknown | Unknown | Run-specific configuration and results not established by the available artifacts |
-| Rolling statistics [#57](https://github.com/KiraZhang-Keqi/2026-694-PairLake/issues/57) | Unknown | Unknown | Run-specific configuration and results not established by the available artifacts |
+| [Rolling statistics #57](../experiments/window_functions/README.md) | 116,765 spread rows (production) and 5,823,431 (all same-sector pairs of one variant) | Unknown | Warehouse snapshot `data-2026-12-04`; [measured environment](../experiments/window_functions/results/env.json): Spark 3.5.9 `local[4]`, driver 2g, 200 shuffle partitions, AQE on; DuckDB 1.5.6, 4 threads; 8 CPUs visible; 5 timed runs after one warm-up |
 
 The [dataset-size reference](dataset_sizes.md) records 136,613 dev-universe
 price rows and 3.6 MB (approximately 0.0036 GB) raw Parquet, and estimates

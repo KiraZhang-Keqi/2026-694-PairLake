@@ -115,6 +115,11 @@ failure-tests:
 
 # #52: data skew in pair generation (size-aware partitions, salting) -> experiments/skew/results/
 #      make bench-skew ARGS="--start 2021-01-01 --end 2021-12-31 --runs 1"
+# #57: rolling z-score, DuckDB SQL window functions vs. Spark -> experiments/window_functions/results/
+.PHONY: bench-window
+bench-window:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/window_functions/bench.py $(ARGS)
+
 .PHONY: bench-skew
 bench-skew:
 	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/skew/bench.py $(ARGS)

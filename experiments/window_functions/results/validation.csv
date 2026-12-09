@@ -1,0 +1,5 @@
+comparison,lookback,rows,matched,null_mismatch,max_abs_diff
+duckdb_vs_fact_signal,30,234360,234360,0,2.0938806244430452e-13
+duckdb_vs_fact_signal,60,234360,234360,0,1.9917401061775308e-13
+duckdb_vs_fact_signal,90,234360,234360,0,2.686739719592879e-13
+duckdb_vs_spark_screened,"30,60,90",17470293,17470293,0,1.936228954946273e-13
