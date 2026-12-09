@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="480" viewBox="0 0 1100 480">
+<rect width="100%" height="100%" fill="white"/>
+<text x="30" y="38" font-family="Arial" font-size="22" font-weight="bold">PairLake — Screening Funnel by Variant</text>
+<text x="30" y="102" font-family="Arial" font-size="13">tiingo clean pit</text>
+<rect x="270.00" y="85" width="735.03" height="24" fill="#64748b"/>
+<rect x="1005.03" y="85" width="12.55" height="24" fill="#60a5fa"/>
+<rect x="1017.58" y="85" width="2.42" height="24" fill="#16a34a"/>
+<text x="1028.00" y="102" font-family="Arial" font-size="12">8067 pairs</text>
+<text x="30" y="150" font-family="Arial" font-size="13">tiingo clean survivors</text>
+<rect x="270.00" y="133" width="732.06" height="24" fill="#64748b"/>
+<rect x="1002.06" y="133" width="12.46" height="24" fill="#60a5fa"/>
+<rect x="1014.51" y="133" width="2.42" height="24" fill="#16a34a"/>
+<text x="1024.93" y="150" font-family="Arial" font-size="12">8034 pairs</text>
+<text x="30" y="198" font-family="Arial" font-size="13">yf clean pit</text>
+<rect x="270.00" y="181" width="727.41" height="24" fill="#64748b"/>
+<rect x="997.41" y="181" width="12.46" height="24" fill="#60a5fa"/>
+<rect x="1009.87" y="181" width="2.42" height="24" fill="#16a34a"/>
+<text x="1020.28" y="198" font-family="Arial" font-size="12">7984 pairs</text>
+<text x="30" y="246" font-family="Arial" font-size="13">yf clean survivors</text>
+<rect x="270.00" y="229" width="726.48" height="24" fill="#64748b"/>
+<rect x="996.48" y="229" width="12.46" height="24" fill="#60a5fa"/>
+<rect x="1008.94" y="229" width="2.42" height="24" fill="#16a34a"/>
+<text x="1019.35" y="246" font-family="Arial" font-size="12">7974 pairs</text>
+<text x="30" y="294" font-family="Arial" font-size="13">yf raw survivors</text>
+<rect x="270.00" y="277" width="726.85" height="24" fill="#64748b"/>
+<rect x="996.85" y="277" width="12.18" height="24" fill="#60a5fa"/>
+<rect x="1009.03" y="277" width="2.32" height="24" fill="#16a34a"/>
+<text x="1019.35" y="294" font-family="Arial" font-size="12">7974 pairs</text>
+<text x="30" y="342" font-family="Arial" font-size="13">yf splitadj survivors</text>
+<rect x="270.00" y="325" width="726.48" height="24" fill="#64748b"/>
+<rect x="996.48" y="325" width="12.46" height="24" fill="#60a5fa"/>
+<rect x="1008.94" y="325" width="2.42" height="24" fill="#16a34a"/>
+<text x="1019.35" y="342" font-family="Arial" font-size="12">7974 pairs</text>
+<rect x="30" y="383" width="12" height="12" fill="#64748b"/>
+<text x="48" y="393" font-family="Arial" font-size="12">Stopped at same-sector</text>
+<rect x="360" y="383" width="12" height="12" fill="#60a5fa"/>
+<text x="378" y="393" font-family="Arial" font-size="12">Stopped after correlation</text>
+<rect x="30" y="408" width="12" height="12" fill="#f59e0b"/>
+<text x="48" y="418" font-family="Arial" font-size="12">Stopped after cointegration</text>
+<rect x="360" y="408" width="12" height="12" fill="#16a34a"/>
+<text x="378" y="418" font-family="Arial" font-size="12">Reached trading</text>
+</svg>

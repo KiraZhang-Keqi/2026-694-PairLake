@@ -65,6 +65,16 @@ shuffle partitions for 7,984 series); DuckDB evaluates the window with a segment
 column in one process. Spark would catch up only when the data no longer fits one machine, which the full universe
 (~11 million price rows, docs/dataset_sizes.md) does not reach.
 
+## Independent synthetic comparison
+
+The separate [`bench_synthetic.py`](bench_synthetic.py) compares both engines on the same deterministic synthetic
+input: 8,000 rows, 16 pairs, 500 dates per pair, and a 60-observation window. Its original
+[`timings.csv`](timings.csv) records a single local run per engine, including result materialization but excluding
+Spark startup and input creation. The recorded Spark and DuckDB times were 4.947150 s and 0.057159 s; maximum
+absolute differences for mean, sample standard deviation and z-score were 3.33066907388e-16,
+2.22044604925e-16 and 1.7763568394e-15, respectively, all below 1e-9. These synthetic single-run timings are
+illustrative and are not directly comparable with the repeated real-data timings above.
+
 ## Reproduce
 
 ```bash
@@ -72,3 +82,8 @@ make bench-window      # = docker compose ... exec -T airflow-scheduler python e
 ```
 
 About 6 minutes. Data: team snapshot `data-2026-12-04`.
+The warehouse benchmark replaces its `BENCH_TMP` directory and its output files; use a new, dedicated temporary
+directory and output directory, and do not point either at existing data.
+
+The synthetic comparison runs separately with `python experiments/window_functions/bench_synthetic.py`. It rewrites
+`timings.csv` and creates `synthetic_summary.md` next to the script; preserve the recorded evidence before rerunning.

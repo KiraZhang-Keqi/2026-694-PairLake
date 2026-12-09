@@ -3,8 +3,11 @@
 Two diagrams: **where each dataset comes from** (one line per dataset, source → raw → staging → curated → DuckDB →
 dashboard), and **what happens when a check fails** (severity → automatic action → quarantine / block / fix / warn
 → impact on pairs). The first is the architecture slide; the node table below links every node to its contract.
-Check names, severities and actions are the ones actually logged in `meta.dq_check_results` (run 2026-12-09), not
-only the planned ones.
+Check names, severities and actions include those reported as logged in `meta.dq_check_results` on 2026-12-09, not
+only the planned ones. The team snapshot itself did not include the original PostgreSQL metadata history, so
+the reported records require independent verification in the originating environment.
+The diagrams describe logical lineage, not a guarantee that every job runs in one process or that metadata is
+populated in every environment.
 
 ## 1. Dataset lineage
 
@@ -166,3 +169,9 @@ Inspect them: the dashboard's issue inspector, or
 SELECT dataset_id, check_name, severity, action, count(*) FILTER (WHERE NOT passed) AS issues
 FROM meta.dq_check_results GROUP BY ALL ORDER BY dataset_id, check_name;
 ```
+
+## Presentation reuse
+
+The dataset-lineage diagram is the source for the presentation architecture slide; retain the quarantine and
+metadata branches as well as the main data path. Presentation inclusion and GitHub rendering must be checked
+separately before closing issue #59.

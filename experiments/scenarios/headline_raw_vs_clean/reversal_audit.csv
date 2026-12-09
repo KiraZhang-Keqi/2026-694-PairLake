@@ -1,0 +1,2 @@
+comparison,matched_pair_parameter_test_records,positive_raw_to_nonpositive_clean_total_return_records,hero_api_decision_change_records,hero_api_records_with_both_sharpes,finding
+yf_raw_survivors -> yf_clean_pit,450,0,14,0,No positive-to-nonpositive total-return reversal among matched backtests; zero matched dual-Sharpe records in the API flip list.

@@ -19,12 +19,18 @@ Every cointegrated pair is traded (has signals and a backtest), as the curated c
 
 ![Funnel per variant](results/chart.svg)
 
+The snapshot export [`stage_counts.csv`](stage_counts.csv) and its [stacked chart](funnel.svg) show counts by
+**last stage reached**, rather than cumulative gate counts as in the table above. A `correlated` row may have
+failed cointegration. These counts are not screening runtime measurements.
+
 ## Verdict flips across variants (#68)
 
 [`../variants/verdict_flips.csv`](../variants/verdict_flips.csv): **205 pairs** reach a different last stage in at
 least one variant (one column per variant; `not_in_universe` = no funnel row there). They feed the scenarios
 ([../scenarios/](../scenarios/README.md)): FRCB / SIVB / SBNY pairs (point-in-time only), NBIS pairs (Tiingo only),
 EMA pairs (yfinance only), and the SRE / EXC pairs that only pass correlation once splits and spin-offs are adjusted.
+The separate [baseline comparisons](../variants/verdict_flips_vs_yf_clean_pit.csv) contain 403 pair-variant
+differences against `yf_clean_pit`, including reject reasons and available backtest metrics.
 
 ## Per-variant backtest metrics (#43)
 

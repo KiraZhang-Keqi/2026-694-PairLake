@@ -1,0 +1,7 @@
+variant_id,total_candidates,stopped_same_sector,stopped_correlated,stopped_cointegrated,reached_trading
+tiingo_clean_pit,8067,7906,135,0,26
+tiingo_clean_survivors,8034,7874,134,0,26
+yf_clean_pit,7984,7824,134,0,26
+yf_clean_survivors,7974,7814,134,0,26
+yf_raw_survivors,7974,7818,131,0,25
+yf_splitadj_survivors,7974,7814,134,0,26

@@ -1,0 +1,2 @@
+pair_id,before_variant,before_stage,after_variant,after_stage,linked_check,linked_ticker,backtest_sharpe_before,backtest_sharpe_after,backtest_return_before,backtest_return_after,note
+BAC:FRCB,yf_clean_survivors,not_in_universe,yf_clean_pit,same_sector,universe_filter,FRCB,,,,,No pair-level backtest available for either side in restored 2024 test window; stage change is not a profitable-trade reversal.

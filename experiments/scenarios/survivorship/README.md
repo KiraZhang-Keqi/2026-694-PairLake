@@ -3,6 +3,11 @@
 **Question.** A universe built from today's ticker list never contains the companies that failed. Does leaving them
 out change what the pairs research concludes?
 
+**Evidence status.** Candidate-level differences are demonstrated, but the full issue DoD is not yet established.
+The team snapshot did not include the original PostgreSQL DQ-check and issue-impact history; the IDs below are
+reported in the scenario evidence and have not been independently verified against the originating environment.
+There is no matched pair-level trading-performance reversal for BAC:FRCB.
+
 **Short answer.** It changes what the research *sees*, and in this window not what it *trades*. The dev universe has
 three banks that failed in spring 2023: SIVB (delisted 2023-03-09), SBNY (2023-03-10) and FRCB (2023-04-28).
 The survivors-only variant drops them (`universe_filter`, warn); the point-in-time variant keeps their history up
@@ -43,6 +48,15 @@ pairs: 32 rejected at correlation (0.32–0.76) and SBNY:WAL passes correlation 
 Delisted pairs have 297–332 days of history in a 501-day window: the bank failed in the window.
 
 ![Before/after chart](results/chart.svg)
+
+The snapshot dashboard API export is preserved in [aggregate_comparison.csv](aggregate_comparison.csv) and
+[focus_pair_trace.csv](focus_pair_trace.csv), with a separate [comparison visual](survivorship_comparison.svg).
+The API reported median return of −2.084% and mean Sharpe of −0.2940 for both variants. The export's
+`mean_total_return` column retains its original name, but the API's `ret` statistic is the median. BAC:FRCB reached
+`same_sector`, not a traded stage, and has no paired Sharpe or return values in this test window. The
+[staging handoff](../../../docs/handoffs/raw_staging.md) documents 331 retained yfinance PIT rows for FRCB and
+quarantine of its 2023-04-28 crash by `price_jump`; these details were not independently reverified from raw
+data or PostgreSQL history in the snapshot.
 
 ## What-if: formed on 2022, traded through 2023 (`whatif.py`)
 
@@ -101,3 +115,11 @@ $X python experiments/scenarios/survivorship/whatif.py
 ```
 
 Data: team snapshot `data-2026-12-04`.
+
+## Remaining verification
+
+- Verify same-pair, same-parameter trading metrics where available; BAC:FRCB has no paired backtests.
+- Independently verify the source coverage counts and the reported PostgreSQL detection and impact IDs,
+  dates, actions, and run provenance against the originating environment.
+- Review the storyline with the team before closing issue #53. The earlier BAC:FRCB prototype Sharpe reversal
+  in `docs/demo_storyline.md` was not reproduced in the recorded 2024 experiment.
