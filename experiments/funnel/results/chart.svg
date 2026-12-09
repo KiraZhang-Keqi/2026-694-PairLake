@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 818" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" role="img" aria-label="Pair funnel per variant">
+<rect width="860" height="818" fill="#fff"/>
+<text x="0" y="18" font-size="15" font-weight="700" fill="#121212">Pair funnel per data variant</text>
+<text x="0" y="38" fill="#6f6e68">Formation 2022-01-03 → 2023-12-29, dev universe; bar length on a log scale</text>
+<text x="0" y="76" font-weight="700" fill="#121212">tiingo_clean_pit</text>
+<text x="0" y="92" fill="#6f6e68">185 tickers</text>
+<text x="292" y="76" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="66" width="490.0" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="796.0" y="76" fill="#121212">17,020</text>
+<text x="292" y="94" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="84" width="452.4" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="758.4" y="94" fill="#121212">8,067</text>
+<text x="292" y="112" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="102" width="255.6" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="561.6" y="112" fill="#121212">161</text>
+<text x="292" y="130" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="120" width="163.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="469.9" y="130" fill="#121212">26</text>
+<text x="292" y="148" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="138" width="163.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="469.9" y="148" fill="#121212">26</text>
+<text x="0" y="200" font-weight="700" fill="#121212">tiingo_clean_survivors</text>
+<text x="0" y="216" fill="#6f6e68">182 tickers</text>
+<text x="292" y="200" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="190" width="488.4" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="794.4" y="200" fill="#121212">16,471</text>
+<text x="292" y="218" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="208" width="452.2" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="758.2" y="218" fill="#121212">8,034</text>
+<text x="292" y="236" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="226" width="255.3" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="561.3" y="236" fill="#121212">160</text>
+<text x="292" y="254" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="244" width="163.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="469.9" y="254" fill="#121212">26</text>
+<text x="292" y="272" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="262" width="163.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="469.9" y="272" fill="#121212">26</text>
+<text x="0" y="324" font-weight="700" fill="#121212">yf_clean_pit</text>
+<text x="0" y="340" fill="#6f6e68">183 tickers</text>
+<text x="292" y="324" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="314" width="488.9" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="794.9" y="324" fill="#121212">16,653</text>
+<text x="292" y="342" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="332" width="451.9" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="757.9" y="342" fill="#121212">7,984</text>
+<text x="292" y="360" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="350" width="255.3" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="561.3" y="360" fill="#121212">160</text>
+<text x="292" y="378" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="368" width="163.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="469.9" y="378" fill="#121212">26</text>
+<text x="292" y="396" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="386" width="163.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="469.9" y="396" fill="#121212">26</text>
+<text x="0" y="448" font-weight="700" fill="#121212">yf_clean_survivors</text>
+<text x="0" y="464" fill="#6f6e68">182 tickers</text>
+<text x="292" y="448" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="438" width="488.4" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="794.4" y="448" fill="#121212">16,471</text>
+<text x="292" y="466" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="456" width="451.9" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="757.9" y="466" fill="#121212">7,974</text>
+<text x="292" y="484" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="474" width="255.3" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="561.3" y="484" fill="#121212">160</text>
+<text x="292" y="502" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="492" width="163.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="469.9" y="502" fill="#121212">26</text>
+<text x="292" y="520" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="510" width="163.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="469.9" y="520" fill="#121212">26</text>
+<text x="0" y="572" font-weight="700" fill="#121212">yf_raw_survivors</text>
+<text x="0" y="588" fill="#6f6e68">182 tickers</text>
+<text x="292" y="572" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="562" width="488.4" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="794.4" y="572" fill="#121212">16,471</text>
+<text x="292" y="590" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="580" width="451.9" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="757.9" y="590" fill="#121212">7,974</text>
+<text x="292" y="608" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="598" width="254.0" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="560.0" y="608" fill="#121212">156</text>
+<text x="292" y="626" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="616" width="161.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="467.9" y="626" fill="#121212">25</text>
+<text x="292" y="644" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="634" width="161.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="467.9" y="644" fill="#121212">25</text>
+<text x="0" y="696" font-weight="700" fill="#121212">yf_splitadj_survivors</text>
+<text x="0" y="712" fill="#6f6e68">182 tickers</text>
+<text x="292" y="696" text-anchor="end" fill="#6f6e68">all pairs</text>
+<rect x="300" y="686" width="488.4" height="14" fill="#1b365d" opacity="1.00"/>
+<text x="794.4" y="696" fill="#121212">16,471</text>
+<text x="292" y="714" text-anchor="end" fill="#6f6e68">same sector</text>
+<rect x="300" y="704" width="451.9" height="14" fill="#1b365d" opacity="0.88"/>
+<text x="757.9" y="714" fill="#121212">7,974</text>
+<text x="292" y="732" text-anchor="end" fill="#6f6e68">corr ≥ 0.8</text>
+<rect x="300" y="722" width="255.3" height="14" fill="#1b365d" opacity="0.76"/>
+<text x="561.3" y="732" fill="#121212">160</text>
+<text x="292" y="750" text-anchor="end" fill="#6f6e68">coint p &lt; 0.05</text>
+<rect x="300" y="740" width="163.9" height="14" fill="#1b365d" opacity="0.64"/>
+<text x="469.9" y="750" fill="#121212">26</text>
+<text x="292" y="768" text-anchor="end" fill="#6f6e68">traded</text>
+<rect x="300" y="758" width="163.9" height="14" fill="#1b365d" opacity="0.52"/>
+<text x="469.9" y="768" fill="#121212">26</text>
+</svg>

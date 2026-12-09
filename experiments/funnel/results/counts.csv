@@ -1,0 +1,7 @@
+variant_id,formation_start,formation_end,tickers,possible,same_sector,correlated,cointegrated,traded
+tiingo_clean_pit,2022-01-03,2023-12-29,185,17020,8067,161,26,26
+tiingo_clean_survivors,2022-01-03,2023-12-29,182,16471,8034,160,26,26
+yf_clean_pit,2022-01-03,2023-12-29,183,16653,7984,160,26,26
+yf_clean_survivors,2022-01-03,2023-12-29,182,16471,7974,160,26,26
+yf_raw_survivors,2022-01-03,2023-12-29,182,16471,7974,156,25,25
+yf_splitadj_survivors,2022-01-03,2023-12-29,182,16471,7974,160,26,26
