@@ -184,8 +184,10 @@ class DimSecurityScd2Tests(unittest.TestCase):
             ]:
                 folder = Path(tmp) / "raw" / "securities" / f"source={source}" / f"dt={day}"
                 folder.mkdir(parents=True)
-                self.con.execute("COPY (SELECT ? AS name) TO ? (FORMAT PARQUET)",
-                                 [value, str(folder / "part.parquet")])
+                # Path inline, not as a parameter: DuckDB 1.5 and 2.0 bind COPY's
+                # "TO ?" in a different order relative to the SELECT parameters.
+                target = str(folder / "part.parquet").replace("'", "''")
+                self.con.execute(f"COPY (SELECT ?::VARCHAR AS name) TO '{target}' (FORMAT PARQUET)", [value])
             with patch.object(common, "LAKE", tmp):
                 selected = common.latest_snapshot(self.con, "securities", D(2024, 3, 15))
                 self.assertEqual(set(selected["name"]), {"manual-new", "sec-old"})
