@@ -1,217 +1,234 @@
-"""Issue #57: Spark vs DuckDB 60-observation rolling z-score."""
+"""#57: rolling spread z-score — DuckDB SQL window functions vs. Spark, same data, same definition.
+
+    make bench-window            # = python experiments/window_functions/bench.py in the airflow-scheduler container
+    python experiments/window_functions/bench.py [--runs 5] [--db /opt/warehouse/pairlake.duckdb]
+
+Definition (spark_jobs/pair_signals.py): spread = log(price_a) - hedge_ratio * log(price_b) on the days both legs
+have a price; over the last `lookback` rows of each (variant, pair) series, mean and sample standard deviation,
+null until the window is full; z = (spread - mean) / std, null when std = 0. Lookbacks 30, 60, 90 (the grid).
+
+1. Validation: the DuckDB SQL z-score of every (variant, pair, lookback, day) in fact_signal is compared with the
+   z-score the Spark job wrote there (the production run, window on test-window prices) -> max |difference| and
+   rows where only one side is null.
+2. Timing, both engines in the same container on the same Parquet file, DuckDB limited to Spark's core count:
+     traded    the cointegrated pairs of all variants (fact_pair_stats), 2022-2024  (the production workload)
+     screened  every same-sector pair of yf_clean_pit, hedge ratio 1, 2022-2024     (~50x larger)
+   Each run computes z for the three lookbacks and aggregates (count, sum) so the whole window is evaluated;
+   one warm-up, then --runs timed runs; the median is reported. On `screened` the two engines' z-scores are also
+   compared row by row.
+Writes results/results.csv, results/validation.csv, summary.md, chart.svg, env.json.
+"""
+import argparse
 import csv
-import math
+import json
+import os
+import platform
+import shutil
+import statistics
+import sys
 import time
-from datetime import date, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
-from pyspark.sql import SparkSession, Window, functions as F
-from pyspark.sql.types import (
-    StructType, StructField, StringType, DateType, DoubleType
-)
 
-OUT = Path(__file__).resolve().parent
-LOOKBACK = 60
-N_PAIRS = 16
-N_DATES = 500
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))  # noqa: E402
+LOOKBACKS = (30, 60, 90)
+TMP = Path(os.getenv("BENCH_TMP", "/tmp/pairlake_bench_window"))
+INK, MUTED, DUCK, SPARK = "#121212", "#6f6e68", "#b5452a", "#1b365d"
 
-# Generate one deterministic input, shared unchanged by both engines.
-start = date(2024, 1, 1)
-rows = []
-for pair in range(N_PAIRS):
-    for day in range(N_DATES):
-        spread = (
-            0.4 * math.sin(day / 13.0 + pair)
-            + 0.2 * math.cos(day / 31.0)
-            + 0.0002 * day
-        )
-        rows.append((
-            "benchmark_variant",
-            f"PAIR_{pair:03d}",
-            "lb60_in2.0_out0.5",
-            start + timedelta(days=day),
-            float(spread),
-        ))
+SPREADS = {
+    "traded": """
+        WITH px AS (SELECT p.variant_key, p.source_ticker AS ticker, p.date_key, p.adj_close
+                    FROM fact_daily_price p WHERE p.adj_close > 0)
+        SELECT v.variant_id, s.pair_id, d.date AS trade_date,
+               ln(a.adj_close) - s.hedge_ratio * ln(b.adj_close) AS spread
+        FROM fact_pair_stats s JOIN dim_variant v USING (variant_key)
+        JOIN px a ON a.variant_key = s.variant_key AND a.ticker = split_part(s.pair_id, ':', 1)
+        JOIN px b ON b.variant_key = s.variant_key AND b.ticker = split_part(s.pair_id, ':', 2)
+                 AND b.date_key = a.date_key
+        JOIN dim_date d ON d.date_key = a.date_key""",
+    "screened": """
+        WITH px AS (SELECT p.source_ticker AS ticker, p.date_key, p.adj_close
+                    FROM fact_daily_price p JOIN dim_variant v USING (variant_key)
+                    WHERE v.variant_id = 'yf_clean_pit' AND p.adj_close > 0),
+             pairs AS (SELECT DISTINCT f.pair_id FROM fact_pair_funnel f JOIN dim_variant v USING (variant_key)
+                       WHERE v.variant_id = 'yf_clean_pit')
+        SELECT 'yf_clean_pit' AS variant_id, pairs.pair_id, d.date AS trade_date,
+               ln(a.adj_close) - ln(b.adj_close) AS spread
+        FROM pairs
+        JOIN px a ON a.ticker = split_part(pairs.pair_id, ':', 1)
+        JOIN px b ON b.ticker = split_part(pairs.pair_id, ':', 2) AND b.date_key = a.date_key
+        JOIN dim_date d ON d.date_key = a.date_key""",
+}
 
-schema = StructType([
-    StructField("variant_id", StringType(), False),
-    StructField("pair_id", StringType(), False),
-    StructField("param_set_id", StringType(), False),
-    StructField("trade_date", DateType(), False),
-    StructField("spread", DoubleType(), False),
-])
 
-keys = ["variant_id", "pair_id", "param_set_id", "trade_date"]
+def duck_z_sql(source, lookback):
+    w = f"(PARTITION BY variant_id, pair_id ORDER BY trade_date ROWS BETWEEN {lookback - 1} PRECEDING AND CURRENT ROW)"
+    return f"""
+        SELECT variant_id, pair_id, trade_date, {lookback} AS lookback,
+               CASE WHEN n = {lookback} AND sd > 0 THEN (spread - mu) / sd END AS zscore
+        FROM (SELECT *, count(spread) OVER {w} AS n, avg(spread) OVER {w} AS mu, stddev_samp(spread) OVER {w} AS sd
+              FROM {source})"""
 
-spark = (
-    SparkSession.builder
-    .master("local[2]")
-    .appName("PairLake-window-benchmark-57")
-    .config("spark.ui.enabled", "false")
-    .config("spark.sql.shuffle.partitions", "2")
-    .getOrCreate()
-)
-spark.sparkContext.setLogLevel("ERROR")
 
-try:
-    spark_input = spark.createDataFrame(rows, schema)
-    window = (
-        Window.partitionBy("variant_id", "pair_id", "param_set_id")
-        .orderBy("trade_date")
-        .rowsBetween(1 - LOOKBACK, 0)
-    )
+def duck_all(source):
+    return " UNION ALL ".join(duck_z_sql(source, lb) for lb in LOOKBACKS)
 
-    start_spark = time.perf_counter()
-    spark_result = (
-        spark_input
-        .withColumn("n", F.count("spread").over(window))
-        .withColumn(
-            "spread_mean",
-            F.when(F.col("n") == LOOKBACK, F.avg("spread").over(window))
-        )
-        .withColumn(
-            "spread_std",
-            F.when(
-                F.col("n") == LOOKBACK,
-                F.stddev_samp("spread").over(window)
-            )
-        )
-        .withColumn(
-            "zscore",
-            F.when(
-                F.col("spread_std") > 0,
-                (F.col("spread") - F.col("spread_mean")) /
-                F.col("spread_std")
-            )
-        )
-        .select(*keys, "spread_mean", "spread_std", "zscore")
-        .collect()
-    )
-    spark_seconds = time.perf_counter() - start_spark
 
-    con = duckdb.connect(":memory:")
-    con.execute("""
-        CREATE TABLE input (
-            variant_id VARCHAR,
-            pair_id VARCHAR,
-            param_set_id VARCHAR,
-            trade_date DATE,
-            spread DOUBLE
-        )
-    """)
-    con.executemany("INSERT INTO input VALUES (?, ?, ?, ?, ?)", rows)
+def spark_z(spark, path):
+    from pyspark.sql import Window, functions as F
+    df = spark.read.parquet(str(path))
+    w = Window.partitionBy("variant_id", "pair_id").orderBy("trade_date")
+    parts = []
+    for lb in LOOKBACKS:
+        r = w.rowsBetween(1 - lb, 0)
+        p = (df.withColumn("n", F.count("spread").over(r)).withColumn("mu", F.avg("spread").over(r))
+             .withColumn("sd", F.stddev_samp("spread").over(r))
+             .select("variant_id", "pair_id", "trade_date", F.lit(lb).alias("lookback"),
+                     F.when((F.col("n") == lb) & (F.col("sd") > 0), (F.col("spread") - F.col("mu")) / F.col("sd"))
+                     .alias("zscore")))
+        parts.append(p)
+    out = parts[0]
+    for p in parts[1:]:
+        out = out.unionByName(p)
+    return out
 
-    sql = """
-    WITH rolling AS (
-        SELECT
-            variant_id,
-            pair_id,
-            param_set_id,
-            trade_date,
-            spread,
-            COUNT(spread) OVER w AS n,
-            AVG(spread) OVER w AS avg60,
-            STDDEV_SAMP(spread) OVER w AS std60
-        FROM input
-        WINDOW w AS (
-            PARTITION BY variant_id, pair_id, param_set_id
-            ORDER BY trade_date
-            ROWS BETWEEN 59 PRECEDING AND CURRENT ROW
-        )
-    )
-    SELECT variant_id, pair_id, param_set_id, trade_date,
-           CASE WHEN n = 60 THEN avg60 END AS spread_mean,
-           CASE WHEN n = 60 THEN std60 END AS spread_std,
-           CASE WHEN n = 60 AND std60 > 0
-                THEN (spread - avg60) / std60 END AS zscore
-    FROM rolling
-    """
-    start_duckdb = time.perf_counter()
-    duck_result = con.execute(sql).fetchall()
-    duck_seconds = time.perf_counter() - start_duckdb
-    con.close()
 
-    spark_values = {tuple(r[:4]): tuple(r[4:]) for r in spark_result}
-    duck_values = {tuple(r[:4]): tuple(r[4:]) for r in duck_result}
+def timed(fn, runs):
+    fn()  # warm-up
+    times = []
+    for _ in range(runs):
+        t = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - t)
+    return times
 
-    assert spark_values.keys() == duck_values.keys(), "Row keys differ"
 
-    max_diffs = [0.0, 0.0, 0.0]
-    matched = 0
+def validate(con):
+    """DuckDB z vs. the Spark job's fact_signal.zscore (production run)."""
+    # the production run computed the window on test-window prices only (pair_variants.py without
+    # --warmup-from-formation): same input here, so the first lookback-1 test days are null on both sides
+    con.execute("""CREATE TEMP TABLE spreads_test AS
+                   SELECT * FROM spreads_traded WHERE trade_date >= (SELECT min(d.date) FROM fact_signal s
+                                                                     JOIN dim_date d USING (date_key))""")
+    con.execute(f"CREATE TEMP TABLE z_duck AS {duck_all('spreads_test')}")
+    return con.execute("""
+        WITH spark AS (
+            SELECT v.variant_id, s.pair_id, d.date AS trade_date,
+                   CAST(regexp_extract(s.param_set_id, 'lb(\\d+)_', 1) AS INT) AS lookback, s.zscore
+            FROM fact_signal s JOIN dim_variant v USING (variant_key) JOIN dim_date d USING (date_key))
+        SELECT s.lookback, count(*) AS spark_rows, count(z.pair_id) AS matched,
+               count(*) FILTER (WHERE (s.zscore IS NULL) <> (z.zscore IS NULL)) AS null_mismatch,
+               max(abs(s.zscore - z.zscore)) AS max_abs_diff
+        FROM spark s LEFT JOIN z_duck z USING (variant_id, pair_id, trade_date, lookback)
+        GROUP BY s.lookback ORDER BY s.lookback""").fetchall()
 
-    for key in spark_values:
-        a, b = spark_values[key], duck_values[key]
-        for i in range(3):
-            if a[i] is None or b[i] is None:
-                assert a[i] is None and b[i] is None, (
-                    f"Null mismatch: {key}, metric {i}"
-                )
-            else:
-                assert math.isfinite(a[i]) and math.isfinite(b[i])
-                max_diffs[i] = max(max_diffs[i], abs(a[i] - b[i]))
-        matched += 1
 
-    maximum = max(max_diffs)
-    passed = maximum <= 1e-9
+def chart(rows, path):
+    scales = list(dict.fromkeys(r["scale"] for r in rows))
+    W, LEFT, RIGHT, TOP, ROW, GAP = 760, 170, 90, 70, 24, 18
+    H = TOP + len(scales) * (2 * ROW + GAP) + 20
+    med = {(r["scale"], r["engine"]): r["median_s"] for r in rows}
+    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" font-family="IBM Plex Sans, Helvetica, '
+         'Arial, sans-serif" font-size="12" role="img" aria-label="Rolling z-score runtime, DuckDB vs Spark">',
+         f'<rect width="{W}" height="{H}" fill="#fff"/>',
+         f'<text x="0" y="18" font-size="15" font-weight="700" fill="{INK}">Rolling z-score (3 lookbacks): '
+         'DuckDB SQL vs. Spark</text>',
+         f'<text x="0" y="38" fill="{MUTED}">Median seconds per run, same container, same Parquet input, same '
+         'core count; bars scaled per workload</text>']
+    for i, sc in enumerate(scales):
+        y0 = TOP + i * (2 * ROW + GAP)
+        mx = max(med[(sc, e)] for e in ("duckdb", "spark"))
+        n = next(r["rows"] for r in rows if r["scale"] == sc)
+        s.append(f'<text x="{LEFT - 10}" y="{y0 + ROW + 4}" text-anchor="end" fill="{INK}">{sc} '
+                 f'({n:,} rows)</text>')
+        for j, (e, col) in enumerate((("duckdb", DUCK), ("spark", SPARK))):
+            w = (W - LEFT - RIGHT) * med[(sc, e)] / mx
+            y = y0 + j * ROW
+            s.append(f'<rect x="{LEFT}" y="{y + 2}" width="{w:.1f}" height="{ROW - 4}" fill="{col}"/>')
+            s.append(f'<text x="{LEFT + w + 6:.1f}" y="{y + ROW - 8}" fill="{INK}">{e} {med[(sc, e)]:.2f} s</text>')
+    s.append("</svg>")
+    path.write_text("\n".join(s) + "\n")
 
-    with (OUT / "timings.csv").open("w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow([
-            "engine", "input_rows", "output_rows", "window",
-            "seconds", "max_abs_diff", "tolerance", "passed"
-        ])
-        for engine, seconds in [
-            ("Spark", spark_seconds),
-            ("DuckDB", duck_seconds),
-        ]:
-            writer.writerow([
-                engine, len(rows), matched, LOOKBACK,
-                f"{seconds:.6f}", f"{maximum:.12g}", "1e-9", passed
-            ])
 
-    with (OUT / "README.md").open("w") as f:
-        f.write(f"""# Rolling window benchmark — issue #57
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--db", default=os.getenv("WAREHOUSE_DB", "/opt/warehouse/pairlake.duckdb"))
+    p.add_argument("--runs", type=int, default=5)
+    p.add_argument("--out", type=Path, default=HERE / "results")
+    args = p.parse_args()
 
-The same deterministic synthetic spread dataset ({len(rows):,} rows,
-{N_PAIRS} pairs, {N_DATES} observations per pair) was evaluated using
-Spark and DuckDB.
+    from spark_jobs.common.spark import get_spark
+    shutil.rmtree(TMP, ignore_errors=True)
+    TMP.mkdir(parents=True)
+    spark = get_spark("bench_window")
+    spark.sparkContext.setLogLevel("ERROR")
+    cores = spark.sparkContext.defaultParallelism
+    con = duckdb.connect(args.db, read_only=True)
+    con.execute(f"SET threads = {cores}")
+    rows, sizes = [], {}
+    try:
+        for scale, sql in SPREADS.items():
+            path = TMP / f"{scale}.parquet"
+            con.execute(f"CREATE TEMP TABLE spreads_{scale} AS {sql}")
+            con.execute(f"COPY spreads_{scale} TO '{path}' (FORMAT PARQUET)")
+            sizes[scale] = con.execute(f"SELECT count(*), count(DISTINCT variant_id || pair_id) FROM spreads_{scale}").fetchone()
+        val = validate(con)
 
-Both implementations use a 60-observation trailing window including
-the current row, with sample standard deviation (`stddev_samp`).
-Statistics are null until all 60 observations are present; z-score
-is null if the rolling standard deviation is zero.
+        for scale in SPREADS:
+            path = TMP / f"{scale}.parquet"
+            q = f"SELECT count(zscore), sum(zscore) FROM ({duck_all(f'read_parquet({chr(39)}{path}{chr(39)})')})"
+            duck_t = timed(lambda: con.execute(q).fetchall(), args.runs)
+            from pyspark.sql import functions as F
+            spark_t = timed(lambda: spark_z(spark, path).agg(F.count("zscore"), F.sum("zscore")).collect(), args.runs)
+            for e, t in (("duckdb", duck_t), ("spark", spark_t)):
+                rows.append({"scale": scale, "engine": e, "rows": sizes[scale][0], "series": sizes[scale][1],
+                             "lookbacks": len(LOOKBACKS), "runs": args.runs, "median_s": statistics.median(t),
+                             "min_s": min(t), "max_s": max(t)})
+        # row-by-row agreement of the two engines on the large workload
+        spark_z(spark, TMP / "screened.parquet").write.parquet(str(TMP / "z_spark"))
+        diff = con.execute(f"""
+            SELECT count(*), max(abs(d.zscore - s.zscore)),
+                   count(*) FILTER (WHERE (d.zscore IS NULL) <> (s.zscore IS NULL))
+            FROM ({duck_all("spreads_screened")}) d
+            JOIN read_parquet('{TMP}/z_spark/*.parquet') s USING (variant_id, pair_id, trade_date, lookback)""").fetchone()
+        env = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "spark": spark.version,
+               "master": spark.sparkContext.master, "cores": cores,
+               "driver_memory": spark.conf.get("spark.driver.memory"),
+               "shuffle_partitions": spark.conf.get("spark.sql.shuffle.partitions"),
+               "adaptive": spark.conf.get("spark.sql.adaptive.enabled"), "duckdb": duckdb.__version__,
+               "duckdb_threads": cores, "python": platform.python_version(), "arch": platform.machine(),
+               "cpus_visible": os.cpu_count(), "runs": args.runs, "warehouse": args.db}
+    finally:
+        spark.stop()
+        shutil.rmtree(TMP, ignore_errors=True)
 
-| Metric | Result |
-|---|---:|
-| Spark seconds | {spark_seconds:.6f} |
-| DuckDB seconds | {duck_seconds:.6f} |
-| Maximum absolute mean difference | {max_diffs[0]:.12g} |
-| Maximum absolute std difference | {max_diffs[1]:.12g} |
-| Maximum absolute z-score difference | {max_diffs[2]:.12g} |
-| Required tolerance | 1e-9 |
-| Pass | {passed} |
+    args.out.mkdir(parents=True, exist_ok=True)
+    with open(args.out / "results.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows({k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows)
+    with open(args.out / "validation.csv", "w", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["comparison", "lookback", "rows", "matched", "null_mismatch", "max_abs_diff"])
+        for lb, n, m, nm, d in val:
+            w.writerow(["duckdb_vs_fact_signal", lb, n, m, nm, d])
+        w.writerow(["duckdb_vs_spark_screened", "30,60,90", diff[0], diff[0], diff[2], diff[1]])
+    (args.out / "env.json").write_text(json.dumps(env, indent=2) + "\n")
+    chart(rows, args.out / "chart.svg")
+    lines = ["# Rolling z-score: DuckDB SQL vs. Spark (#57)\n",
+             "| Workload | Rows | Series | Engine | Median s | Min s | Max s |", "|---|---:|---:|---|---:|---:|---:|"]
+    lines += [f"| {r['scale']} | {r['rows']:,} | {r['series']:,} | {r['engine']} | {r['median_s']:.3f} | "
+              f"{r['min_s']:.3f} | {r['max_s']:.3f} |" for r in rows]
+    lines += ["", "| Comparison | Lookback | Rows | Matched | Null mismatch | Max \\|diff\\| |", "|---|---|---:|---:|---:|---:|"]
+    lines += [f"| DuckDB vs. fact_signal (Spark job) | {lb} | {n:,} | {m:,} | {nm} | {d:.3e} |" for lb, n, m, nm, d in val]
+    lines += [f"| DuckDB vs. Spark, screened | all | {diff[0]:,} | {diff[0]:,} | {diff[2]} | {diff[1]:.3e} |"]
+    (args.out / "summary.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
 
-Run with `python experiments/window_functions/bench.py`.
 
-Timings are one local execution per engine, including result
-materialization but excluding Spark session startup and initial input
-creation. They are illustrative, not statistically robust performance
-measurements. The input is synthetic, not restored market data.
-""")
-
-    print(f"Input rows: {len(rows)}")
-    print(f"Matched outputs: {matched}")
-    print(f"Spark seconds: {spark_seconds:.6f}")
-    print(f"DuckDB seconds: {duck_seconds:.6f}")
-    print(f"Maximum mean difference: {max_diffs[0]:.12g}")
-    print(f"Maximum std difference: {max_diffs[1]:.12g}")
-    print(f"Maximum z-score difference: {max_diffs[2]:.12g}")
-    print(f"Tolerance: 1e-9")
-    print(f"PASS: {passed}")
-
-    if not passed:
-        raise AssertionError("Numerical tolerance not met")
-
-finally:
-    spark.stop()
+if __name__ == "__main__":
+    main()

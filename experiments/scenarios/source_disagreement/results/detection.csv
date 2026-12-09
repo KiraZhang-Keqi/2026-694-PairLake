@@ -1,0 +1,8 @@
+variant_id,check_name,severity,action,issues,tickers,rows_failed,passed_runs,example_result_id
+tiingo_clean_survivors,price_jump,major,quarantine,1,1,1,0,3276
+tiingo_clean_survivors,price_jump,major,warn,0,0,0,1,
+tiingo_clean_survivors,price_jump,minor,warn,9,7,9,0,3277
+yf_clean_survivors,price_jump,major,quarantine,184,91,186,0,1737
+yf_clean_survivors,price_jump,major,warn,1,1,1,1,1743
+yf_clean_survivors,price_jump,minor,warn,9,7,9,0,1742
+tiingo_clean_survivors,source_disagreement,major,warn,12,6,640,0,3344

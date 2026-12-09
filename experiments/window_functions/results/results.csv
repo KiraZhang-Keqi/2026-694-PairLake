@@ -1,0 +1,5 @@
+scale,engine,rows,series,lookbacks,runs,median_s,min_s,max_s
+traded,duckdb,116765,155,3,5,0.0918,0.082,0.0952
+traded,spark,116765,155,3,5,1.422,1.2857,1.557
+screened,duckdb,5823431,7984,3,5,4.3019,3.8794,4.5844
+screened,spark,5823431,7984,3,5,45.1905,44.2774,46.2955

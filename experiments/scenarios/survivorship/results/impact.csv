@@ -1,0 +1,2 @@
+check_name,severity,action,issues,impact_rows,pairs_touched,verdict_changed
+universe_filter,minor,warn,4,40,10,10

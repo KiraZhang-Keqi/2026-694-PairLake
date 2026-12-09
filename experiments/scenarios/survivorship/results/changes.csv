@@ -1,0 +1,11 @@
+pair_id,stage_before,stage_after,reason_before,reason_after,corr_before,corr_after,pvalue_before,pvalue_after,sharpe_before,sharpe_after,trades_before,trades_after,return_before,return_after,linked_issues
+BAC:FRCB,not in universe,same_sector,,corr_below_threshold,,0.389,,,,,,,,,universe_filter FRCB 2022-12-30; universe_filter FRCB 2023-12-29; universe_filter FRCB 2022-01-03; universe_filter FRCB 2021-12-31
+C:FRCB,not in universe,same_sector,,corr_below_threshold,,0.422,,,,,,,,,universe_filter FRCB 2022-01-03; universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31; universe_filter FRCB 2023-12-29
+FITB:FRCB,not in universe,same_sector,,corr_below_threshold,,0.46,,,,,,,,,universe_filter FRCB 2022-01-03; universe_filter FRCB 2023-12-29; universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31
+FRCB:JPM,not in universe,same_sector,,corr_below_threshold,,0.323,,,,,,,,,universe_filter FRCB 2022-01-03; universe_filter FRCB 2022-12-30; universe_filter FRCB 2023-12-29; universe_filter FRCB 2021-12-31
+FRCB:KEY,not in universe,same_sector,,corr_below_threshold,,0.579,,,,,,,,,universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31; universe_filter FRCB 2023-12-29; universe_filter FRCB 2022-01-03
+FRCB:PNC,not in universe,same_sector,,corr_below_threshold,,0.336,,,,,,,,,universe_filter FRCB 2022-12-30; universe_filter FRCB 2022-01-03; universe_filter FRCB 2021-12-31; universe_filter FRCB 2023-12-29
+FRCB:USB,not in universe,same_sector,,corr_below_threshold,,0.418,,,,,,,,,universe_filter FRCB 2023-12-29; universe_filter FRCB 2022-01-03; universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31
+FRCB:WAL,not in universe,same_sector,,corr_below_threshold,,0.657,,,,,,,,,universe_filter FRCB 2022-01-03; universe_filter FRCB 2023-12-29; universe_filter FRCB 2021-12-31; universe_filter FRCB 2022-12-30
+FRCB:WFC,not in universe,same_sector,,corr_below_threshold,,0.425,,,,,,,,,universe_filter FRCB 2022-01-03; universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31; universe_filter FRCB 2023-12-29
+FRCB:ZION,not in universe,same_sector,,corr_below_threshold,,0.541,,,,,,,,,universe_filter FRCB 2022-12-30; universe_filter FRCB 2021-12-31; universe_filter FRCB 2023-12-29; universe_filter FRCB 2022-01-03

@@ -12,6 +12,8 @@ These results compare pair screening outcomes against `yf_clean_pit` using the e
 
 **Total pair-variant stage differences:** 403.
 
-`verdict_flips.csv` contains the pair-level records. The same pair may occur in multiple comparisons.
+[`verdict_flips_vs_yf_clean_pit.csv`](verdict_flips_vs_yf_clean_pit.csv) contains these pair-level records.
+The same pair may occur in multiple comparisons. [`verdict_flips.csv`](verdict_flips.csv) instead contains
+205 distinct pairs with one stage column per variant, as produced by `experiments/funnel/funnel.py`.
 
 Missing pairs are labeled `not_in_universe`. A screening-stage difference does not establish a profitability reversal; return and Sharpe values may be unavailable.

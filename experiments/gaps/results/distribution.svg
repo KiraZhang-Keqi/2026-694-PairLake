@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 580" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" role="img" aria-label="Missing trading days per ticker">
+<rect width="820" height="580" fill="#fff"/>
+<text x="0" y="18" font-size="15" font-weight="700" fill="#121212">Missing trading days per ticker, 2022–2024</text>
+<text x="0" y="38" fill="#6f6e68">Number of tickers per share of missing NYSE days (between first and last row); log scale</text>
+<text x="0" y="70" font-weight="700" fill="#121212">yfinance, no gap fill (raw, splitadj) — 1,159 tickers</text>
+<rect x="60" y="90.0" width="110" height="90.0" fill="#1b365d"/>
+<text x="115.0" y="86.0" text-anchor="middle" fill="#121212">1,159</text>
+<text x="115.0" y="194" text-anchor="middle" fill="#6f6e68">0 %</text>
+<rect x="194" y="180.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="249.0" y="176.0" text-anchor="middle" fill="#121212">0</text>
+<text x="249.0" y="194" text-anchor="middle" fill="#6f6e68">0–0.1 %</text>
+<rect x="328" y="180.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="383.0" y="176.0" text-anchor="middle" fill="#121212">0</text>
+<text x="383.0" y="194" text-anchor="middle" fill="#6f6e68">0.1–0.3 %</text>
+<rect x="462" y="180.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="517.0" y="176.0" text-anchor="middle" fill="#121212">0</text>
+<text x="517.0" y="194" text-anchor="middle" fill="#6f6e68">0.3–1 %</text>
+<rect x="596" y="180.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="651.0" y="176.0" text-anchor="middle" fill="#121212">0</text>
+<text x="651.0" y="194" text-anchor="middle" fill="#6f6e68">> 1 %</text>
+<text x="0" y="240" font-weight="700" fill="#121212">yfinance, clean (ffill_1 after quarantine) — 1,159 tickers</text>
+<rect x="60" y="260.0" width="110" height="90.0" fill="#1b365d"/>
+<text x="115.0" y="256.0" text-anchor="middle" fill="#121212">1,119</text>
+<text x="115.0" y="364" text-anchor="middle" fill="#6f6e68">0 %</text>
+<rect x="194" y="350.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="249.0" y="346.0" text-anchor="middle" fill="#121212">0</text>
+<text x="249.0" y="364" text-anchor="middle" fill="#6f6e68">0–0.1 %</text>
+<rect x="328" y="306.0" width="110" height="44.0" fill="#1b365d"/>
+<text x="383.0" y="302.0" text-anchor="middle" fill="#121212">30</text>
+<text x="383.0" y="364" text-anchor="middle" fill="#6f6e68">0.1–0.3 %</text>
+<rect x="462" y="319.3" width="110" height="30.7" fill="#1b365d"/>
+<text x="517.0" y="315.3" text-anchor="middle" fill="#121212">10</text>
+<text x="517.0" y="364" text-anchor="middle" fill="#6f6e68">0.3–1 %</text>
+<rect x="596" y="350.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="651.0" y="346.0" text-anchor="middle" fill="#121212">0</text>
+<text x="651.0" y="364" text-anchor="middle" fill="#6f6e68">> 1 %</text>
+<text x="0" y="410" font-weight="700" fill="#121212">Tiingo, clean — 187 tickers</text>
+<rect x="60" y="430.0" width="110" height="90.0" fill="#1b365d"/>
+<text x="115.0" y="426.0" text-anchor="middle" fill="#121212">186</text>
+<text x="115.0" y="534" text-anchor="middle" fill="#6f6e68">0 %</text>
+<rect x="194" y="520.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="249.0" y="516.0" text-anchor="middle" fill="#121212">0</text>
+<text x="249.0" y="534" text-anchor="middle" fill="#6f6e68">0–0.1 %</text>
+<rect x="328" y="520.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="383.0" y="516.0" text-anchor="middle" fill="#121212">0</text>
+<text x="383.0" y="534" text-anchor="middle" fill="#6f6e68">0.1–0.3 %</text>
+<rect x="462" y="520.0" width="110" height="0.0" fill="#1b365d"/>
+<text x="517.0" y="516.0" text-anchor="middle" fill="#121212">0</text>
+<text x="517.0" y="534" text-anchor="middle" fill="#6f6e68">0.3–1 %</text>
+<rect x="596" y="508.1" width="110" height="11.9" fill="#1b365d"/>
+<text x="651.0" y="504.1" text-anchor="middle" fill="#121212">1</text>
+<text x="651.0" y="534" text-anchor="middle" fill="#6f6e68">> 1 %</text>
+</svg>

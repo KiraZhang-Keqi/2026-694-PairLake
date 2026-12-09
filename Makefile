@@ -51,6 +51,15 @@ warehouse:
 curated:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/load_curated.py --variant $(VARIANT)
 
+# #73: cross-source reconciliation (Tiingo vs. yfinance) -> meta.dq_check_results; run before `make impact`
+.PHONY: source-check scenario-report
+source-check:
+	$(COMPOSE) exec -T airflow-scheduler python -m dq.source_check $(ARGS)
+
+# #53/#72/#73/#76: before/after evidence of one scenario -> experiments/scenarios/<name>/results/  (S=split|source|survivorship|hero)
+scenario-report:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/scenarios/report.py $(S)
+
 # #69: DQ issue -> affected pairs -> verdict change, every scenario in config/scenarios.yml
 impact:
 	$(COMPOSE) exec -T airflow-scheduler python -m dq.impact
@@ -106,6 +115,11 @@ failure-tests:
 
 # #52: data skew in pair generation (size-aware partitions, salting) -> experiments/skew/results/
 #      make bench-skew ARGS="--start 2021-01-01 --end 2021-12-31 --runs 1"
+# #57: rolling z-score, DuckDB SQL window functions vs. Spark -> experiments/window_functions/results/
+.PHONY: bench-window
+bench-window:
+	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/window_functions/bench.py $(ARGS)
+
 .PHONY: bench-skew
 bench-skew:
 	$(COMPOSE) exec -T -e PYTHONPATH=/opt/airflow airflow-scheduler python experiments/skew/bench.py $(ARGS)

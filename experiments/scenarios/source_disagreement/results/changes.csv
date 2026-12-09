@@ -1,0 +1,169 @@
+pair_id,stage_before,stage_after,reason_before,reason_after,corr_before,corr_after,pvalue_before,pvalue_after,sharpe_before,sharpe_after,trades_before,trades_after,return_before,return_after,linked_issues
+AAPL:NBIS,same_sector,not in universe,corr_below_threshold,,0.183,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+ADBE:NBIS,same_sector,not in universe,corr_below_threshold,,0.165,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+ADI:NBIS,same_sector,not in universe,corr_below_threshold,,0.206,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+ADP:NBIS,same_sector,not in universe,corr_below_threshold,,0.134,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+ADSK:NBIS,same_sector,not in universe,corr_below_threshold,,0.201,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+AEE:EMA,not in universe,same_sector,,corr_below_threshold,,0.463,,,,,,,,,
+AEIS:NBIS,same_sector,not in universe,corr_below_threshold,,0.175,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+AEP:EMA,not in universe,same_sector,,corr_below_threshold,,0.517,,,,,,,,,
+AES:EMA,not in universe,same_sector,,corr_below_threshold,,0.37,,,,,,,,,
+AM:EMA,not in universe,same_sector,,corr_below_threshold,,0.271,,,,,,,,,
+AMAT:NBIS,same_sector,not in universe,corr_below_threshold,,0.191,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+AMD:NBIS,same_sector,not in universe,corr_below_threshold,,0.192,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+ANET:NBIS,same_sector,not in universe,corr_below_threshold,,0.193,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+APH:NBIS,same_sector,not in universe,corr_below_threshold,,0.175,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+APP:NBIS,same_sector,not in universe,corr_below_threshold,,0.16,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+ARM:NBIS,same_sector,not in universe,insufficient_history,,,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+ASX:NBIS,same_sector,not in universe,corr_below_threshold,,0.153,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+ATO:EMA,not in universe,same_sector,,corr_below_threshold,,0.483,,,,,,,,,
+AVGO:NBIS,same_sector,not in universe,corr_below_threshold,,0.187,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+AWK:EMA,not in universe,same_sector,,corr_below_threshold,,0.485,,,,,,,,,
+BE:NBIS,same_sector,not in universe,corr_below_threshold,,0.158,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+BEP:EMA,not in universe,same_sector,,corr_below_threshold,,0.403,,,,,,,,,
+CACI:NBIS,same_sector,not in universe,corr_below_threshold,,0.042,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+CDNS:NBIS,same_sector,not in universe,corr_below_threshold,,0.169,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+CEG:EMA,not in universe,same_sector,,corr_below_threshold,,0.232,,,,,,,,,source_disagreement CEG 2022-01-19
+CHKP:NBIS,same_sector,not in universe,corr_below_threshold,,0.042,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+CIEN:NBIS,same_sector,not in universe,corr_below_threshold,,0.138,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+CLH:EMA,not in universe,same_sector,,corr_below_threshold,,0.233,,,,,,,,,
+CLS:NBIS,same_sector,not in universe,corr_below_threshold,,0.112,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+CMS:EMA,not in universe,same_sector,,corr_below_threshold,,0.503,,,,,,,,,
+CNP:EMA,not in universe,same_sector,,corr_below_threshold,,0.501,,,,,,,,,
+CQP:EMA,not in universe,same_sector,,corr_below_threshold,,0.221,,,,,,,,,
+CRDO:NBIS,same_sector,not in universe,corr_below_threshold,,0.039,,,,,,,,,,price_jump NBIS 2022-02-24; price_jump CRDO 2023-02-15; source_disagreement NBIS 2022-01-03
+CRM:NBIS,same_sector,not in universe,corr_below_threshold,,0.213,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+CRWD:NBIS,same_sector,not in universe,corr_below_threshold,,0.168,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+CSCO:NBIS,same_sector,not in universe,corr_below_threshold,,0.118,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+CTSH:NBIS,same_sector,not in universe,corr_below_threshold,,0.15,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+D:EMA,not in universe,same_sector,,corr_below_threshold,,0.463,,,,,,,,,
+DDOG:NBIS,same_sector,not in universe,corr_below_threshold,,0.143,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+DELL:NBIS,same_sector,not in universe,corr_below_threshold,,0.103,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+DOCN:NBIS,same_sector,not in universe,corr_below_threshold,,0.206,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+DT:NBIS,same_sector,not in universe,corr_below_threshold,,0.167,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+DTE:EMA,not in universe,same_sector,,corr_below_threshold,,0.489,,,,,,,,,
+DTM:EMA,not in universe,same_sector,,corr_below_threshold,,0.273,,,,,,,,,
+DUK:EMA,not in universe,same_sector,,corr_below_threshold,,0.499,,,,,,,,,
+ED:EMA,not in universe,same_sector,,corr_below_threshold,,0.495,,,,,,,,,
+EIX:EMA,not in universe,same_sector,,corr_below_threshold,,0.473,,,,,,,,,
+ELPC:EMA,not in universe,same_sector,,insufficient_history,,,,,,,,,,,
+EMA:ENLT,not in universe,same_sector,,insufficient_history,,0.057,,,,,,,,,source_disagreement ENLT 2023-02-10; source_disagreement ENLT 2023-01-03
+EMA:EPD,not in universe,same_sector,,corr_below_threshold,,0.273,,,,,,,,,
+EMA:ES,not in universe,same_sector,,corr_below_threshold,,0.515,,,,,,,,,
+EMA:EVRG,not in universe,same_sector,,corr_below_threshold,,0.469,,,,,,,,,
+EMA:EXC,not in universe,same_sector,,corr_below_threshold,,0.468,,,,,,,,,
+EMA:FE,not in universe,same_sector,,corr_below_threshold,,0.47,,,,,,,,,
+EMA:FTS,not in universe,same_sector,,corr_below_threshold,,0.675,,,,,,,,,
+EMA:GFL,not in universe,same_sector,,corr_below_threshold,,0.32,,,,,,,,,
+EMA:KEP,not in universe,same_sector,,corr_below_threshold,,0.197,,,,,,,,,
+EMA:KMI,not in universe,same_sector,,corr_below_threshold,,0.355,,,,,,,,,
+EMA:LNG,not in universe,same_sector,,corr_below_threshold,,0.135,,,,,,,,,
+EMA:LNT,not in universe,same_sector,,corr_below_threshold,,0.491,,,,,,,,,
+EMA:NEE,not in universe,same_sector,,corr_below_threshold,,0.398,,,,,,,,,
+EMA:NGG,not in universe,same_sector,,corr_below_threshold,,0.523,,,,,,,,,
+EMA:NI,not in universe,same_sector,,corr_below_threshold,,0.514,,,,,,,,,
+EMA:NRG,not in universe,same_sector,,corr_below_threshold,,0.344,,,,,,,,,
+EMA:OGE,not in universe,same_sector,,corr_below_threshold,,0.485,,,,,,,,,
+EMA:OKE,not in universe,same_sector,,corr_below_threshold,,0.366,,,,,,,,,
+EMA:PCG,not in universe,same_sector,,corr_below_threshold,,0.301,,,,,,,,,
+EMA:PEG,not in universe,same_sector,,corr_below_threshold,,0.489,,,,,,,,,
+EMA:PPL,not in universe,same_sector,,corr_below_threshold,,0.476,,,,,,,,,
+EMA:RSG,not in universe,same_sector,,corr_below_threshold,,0.276,,,,,,,,,
+EMA:SBS,not in universe,same_sector,,corr_below_threshold,,0.252,,,,,,,,,
+EMA:SO,not in universe,same_sector,,corr_below_threshold,,0.503,,,,,,,,,
+EMA:SRE,not in universe,same_sector,,corr_below_threshold,,0.495,,,,,,,,,
+EMA:TLN,not in universe,same_sector,,insufficient_history,,0.075,,,,,,,,,
+EMA:TRGP,not in universe,same_sector,,corr_below_threshold,,0.27,,,,,,,,,
+EMA:VST,not in universe,same_sector,,corr_below_threshold,,0.272,,,,,,,,,
+EMA:WCN,not in universe,same_sector,,corr_below_threshold,,0.315,,,,,,,,,
+EMA:WEC,not in universe,same_sector,,corr_below_threshold,,0.522,,,,,,,,,
+EMA:WES,not in universe,same_sector,,corr_below_threshold,,0.253,,,,,,,,,
+EMA:WM,not in universe,same_sector,,corr_below_threshold,,0.287,,,,,,,,,
+EMA:WMB,not in universe,same_sector,,corr_below_threshold,,0.308,,,,,,,,,
+EMA:WTRG,not in universe,same_sector,,corr_below_threshold,,0.482,,,,,,,,,
+EMA:XEL,not in universe,same_sector,,corr_below_threshold,,0.488,,,,,,,,,
+ERIC:NBIS,same_sector,not in universe,corr_below_threshold,,0.107,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+FFIV:NBIS,same_sector,not in universe,corr_below_threshold,,0.19,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+FLEX:NBIS,same_sector,not in universe,corr_below_threshold,,0.137,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+FLUT:NBIS,same_sector,not in universe,corr_below_threshold,,0.073,,,,,,,,,,source_disagreement FLUT 2022-04-26; source_disagreement FLUT 2022-03-21; source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24; source_disagreement FLUT 2022-01-19
+FN:NBIS,same_sector,not in universe,corr_below_threshold,,0.099,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+FROG:NBIS,same_sector,not in universe,corr_below_threshold,,0.199,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+FTNT:NBIS,same_sector,not in universe,corr_below_threshold,,0.194,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+GDDY:NBIS,same_sector,not in universe,corr_below_threshold,,0.124,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+GE:NBIS,same_sector,not in universe,corr_below_threshold,,0.14,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+GEN:NBIS,same_sector,not in universe,corr_below_threshold,,0.107,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+GFS:NBIS,same_sector,not in universe,corr_below_threshold,,0.164,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+GNRC:NBIS,same_sector,not in universe,corr_below_threshold,,0.153,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+GOOGL:NBIS,same_sector,not in universe,corr_below_threshold,,0.139,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+GWRE:NBIS,same_sector,not in universe,corr_below_threshold,,0.167,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+HPE:NBIS,same_sector,not in universe,corr_below_threshold,,0.103,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+HPQ:NBIS,same_sector,not in universe,corr_below_threshold,,0.132,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+HUBB:NBIS,same_sector,not in universe,corr_below_threshold,,0.117,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+IBM:NBIS,same_sector,not in universe,corr_below_threshold,,0.065,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+INFY:NBIS,same_sector,not in universe,corr_below_threshold,,0.166,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+INTC:NBIS,same_sector,not in universe,corr_below_threshold,,0.089,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+IONQ:NBIS,same_sector,not in universe,corr_below_threshold,,0.07,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+IOT:NBIS,same_sector,not in universe,corr_below_threshold,,0.244,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+JBL:NBIS,same_sector,not in universe,corr_below_threshold,,0.143,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+LDOS:NBIS,same_sector,not in universe,corr_below_threshold,,-0.08,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+LITE:NBIS,same_sector,not in universe,corr_below_threshold,,0.151,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+LOGI:NBIS,same_sector,not in universe,corr_below_threshold,,0.15,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+LSCC:NBIS,same_sector,not in universe,corr_below_threshold,,0.227,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+MCHP:NBIS,same_sector,not in universe,corr_below_threshold,,0.2,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+MDB:NBIS,same_sector,not in universe,corr_below_threshold,,0.167,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+META:NBIS,same_sector,not in universe,corr_below_threshold,,0.152,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+MRVL:NBIS,same_sector,not in universe,corr_below_threshold,,0.206,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+MSFT:NBIS,same_sector,not in universe,corr_below_threshold,,0.163,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+MSI:NBIS,same_sector,not in universe,corr_below_threshold,,0.195,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+MTSI:NBIS,same_sector,not in universe,corr_below_threshold,,0.177,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NET,same_sector,not in universe,corr_below_threshold,,0.208,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NOK,same_sector,not in universe,corr_below_threshold,,0.182,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:NTAP,same_sector,not in universe,corr_below_threshold,,0.157,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:NTES,same_sector,not in universe,corr_below_threshold,,0.173,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NTNX,same_sector,not in universe,corr_below_threshold,,0.15,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NVDA,same_sector,not in universe,corr_below_threshold,,0.23,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NXPI,same_sector,not in universe,corr_below_threshold,,0.212,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:NXT,same_sector,not in universe,insufficient_history,,,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:OKTA,same_sector,not in universe,corr_below_threshold,,0.148,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:ON,same_sector,not in universe,corr_below_threshold,,0.185,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:ORCL,same_sector,not in universe,corr_below_threshold,,0.133,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:OTIS,same_sector,not in universe,corr_below_threshold,,0.138,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:P,same_sector,not in universe,corr_below_threshold,,0.152,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:PTC,same_sector,not in universe,corr_below_threshold,,0.155,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:QCOM,same_sector,not in universe,corr_below_threshold,,0.17,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:RBLX,same_sector,not in universe,corr_below_threshold,,0.17,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:RMBS,same_sector,not in universe,corr_below_threshold,,0.155,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:SANM,same_sector,not in universe,corr_below_threshold,,0.124,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:SAP,same_sector,not in universe,corr_below_threshold,,0.149,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SHOP,same_sector,not in universe,corr_below_threshold,,0.158,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SITM,same_sector,not in universe,corr_below_threshold,,0.233,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SMCI,same_sector,not in universe,corr_below_threshold,,0.063,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SMTC,same_sector,not in universe,corr_below_threshold,,0.122,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SN,same_sector,not in universe,insufficient_history,,,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:SNPS,same_sector,not in universe,corr_below_threshold,,0.213,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SONY,same_sector,not in universe,corr_below_threshold,,0.155,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:SSNC,same_sector,not in universe,corr_below_threshold,,0.157,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:STM,same_sector,not in universe,corr_below_threshold,,0.152,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:STX,same_sector,not in universe,corr_below_threshold,,0.131,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:SWKS,same_sector,not in universe,corr_below_threshold,,0.164,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:TEAM,same_sector,not in universe,corr_below_threshold,,0.138,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:TOST,same_sector,not in universe,corr_below_threshold,,0.196,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:TSEM,same_sector,not in universe,corr_below_threshold,,0.427,,,,,,,,,,price_jump TSEM 2022-02-15; price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:TTMI,same_sector,not in universe,corr_below_threshold,,0.011,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:TTWO,same_sector,not in universe,corr_below_threshold,,0.054,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:TWLO,same_sector,not in universe,corr_below_threshold,,0.16,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:TXN,same_sector,not in universe,corr_below_threshold,,0.124,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:TYL,same_sector,not in universe,corr_below_threshold,,0.229,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:UI,same_sector,not in universe,corr_below_threshold,,0.142,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:UMC,same_sector,not in universe,corr_below_threshold,,0.132,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:VEEV,same_sector,not in universe,corr_below_threshold,,0.142,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:VRSK,same_sector,not in universe,corr_below_threshold,,0.177,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:VRSN,same_sector,not in universe,corr_below_threshold,,0.115,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:VRT,same_sector,not in universe,corr_below_threshold,,0.273,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03; source_disagreement VRT 2023-02-16
+NBIS:WDAY,same_sector,not in universe,corr_below_threshold,,0.14,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:WDC,same_sector,not in universe,corr_below_threshold,,0.13,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:WIT,same_sector,not in universe,corr_below_threshold,,0.169,,,,,,,,,,source_disagreement NBIS 2022-01-03; price_jump NBIS 2022-02-24
+NBIS:WWD,same_sector,not in universe,corr_below_threshold,,0.097,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:XYZ,same_sector,not in universe,corr_below_threshold,,0.189,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:ZM,same_sector,not in universe,corr_below_threshold,,0.174,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03
+NBIS:ZS,same_sector,not in universe,corr_below_threshold,,0.171,,,,,,,,,,price_jump NBIS 2022-02-24; source_disagreement NBIS 2022-01-03

@@ -1,0 +1,4 @@
+check_name,severity,action,issues,impact_rows,pairs_touched,verdict_changed
+source_disagreement,major,warn,8,732,446,116
+price_jump,minor,warn,4,246,236,2
+price_jump,major,quarantine,1,114,114,114

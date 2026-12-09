@@ -1,0 +1,5 @@
+variant_id,check_name,severity,action,issues,tickers,rows_failed,passed_runs,example_result_id
+yf_raw_survivors,price_jump,major,warn,269,154,313,1,2773
+yf_raw_survivors,price_jump,minor,warn,9,7,9,0,2018
+yf_splitadj_survivors,price_jump,major,warn,185,91,187,1,1868
+yf_splitadj_survivors,price_jump,minor,warn,9,7,9,0,1867

@@ -16,8 +16,10 @@
 | Funnel pairs | 7,974 | 7,984 |
 | Traded pairs | 25 | 26 |
 | Mean traded-pair Sharpe | −0.3067 | −0.2940 |
-| Mean return (as returned by API) | −2.165% | −2.084% |
+| Median return (as returned by API) | −2.165% | −2.084% |
 | Total trades | 86 | 90 |
+
+The export's `mean_total_return` column retains its original name, but the API's `ret` statistic is the median.
 
 ### Matched-backtest audit
 

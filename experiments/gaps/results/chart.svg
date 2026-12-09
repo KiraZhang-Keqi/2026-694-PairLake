@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 604" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" role="img" aria-label="Gap policies compared">
+<rect width="820" height="604" fill="#fff"/>
+<text x="0" y="18" font-size="15" font-weight="700" fill="#121212">Gap-fill policies on injected gaps</text>
+<text x="0" y="38" fill="#6f6e68">Dev universe, correlated pairs, formation 2022–23, test 2024; difference to the same pairs without gaps</text>
+<rect x="0" y="50" width="12" height="12" fill="#b5452a"/><text x="18" y="60" fill="#121212">drop</text>
+<rect x="110" y="50" width="12" height="12" fill="#1b365d"/><text x="128" y="60" fill="#121212">ffill</text>
+<rect x="220" y="50" width="12" height="12" fill="#3f6e5a"/><text x="238" y="60" fill="#121212">exclude</text>
+<text x="0" y="86" font-weight="700" fill="#121212">verdict changes (of the correlated pairs)</text>
+<text x="130" y="126.0" text-anchor="end" fill="#121212">1% of days missing</text>
+<rect x="140" y="94" width="130.7" height="16" fill="#b5452a"/>
+<text x="276.7" y="106" fill="#121212">31</text>
+<rect x="140" y="114" width="227.8" height="16" fill="#1b365d"/>
+<text x="373.8" y="126" fill="#121212">54</text>
+<rect x="140" y="134" width="151.8" height="16" fill="#3f6e5a"/>
+<text x="297.8" y="146" fill="#121212">36</text>
+<text x="130" y="196.0" text-anchor="end" fill="#121212">3% of days missing</text>
+<rect x="140" y="164" width="261.5" height="16" fill="#b5452a"/>
+<text x="407.5" y="176" fill="#121212">62</text>
+<rect x="140" y="184" width="463.9" height="16" fill="#1b365d"/>
+<text x="609.9" y="196" fill="#121212">110</text>
+<rect x="140" y="204" width="291.0" height="16" fill="#3f6e5a"/>
+<text x="437.0" y="216" fill="#121212">69</text>
+<text x="130" y="266.0" text-anchor="end" fill="#121212">5% of days missing</text>
+<rect x="140" y="234" width="421.8" height="16" fill="#b5452a"/>
+<text x="567.8" y="246" fill="#121212">100</text>
+<rect x="140" y="254" width="603.1" height="16" fill="#1b365d"/>
+<text x="749.1" y="266" fill="#121212">143</text>
+<rect x="140" y="274" width="620.0" height="16" fill="#3f6e5a"/>
+<text x="766.0" y="286" fill="#121212">147</text>
+<text x="0" y="332" font-weight="700" fill="#121212">mean |Δz| on traded pairs, test 2024</text>
+<text x="130" y="372.0" text-anchor="end" fill="#121212">1% of days missing</text>
+<rect x="140" y="340" width="191.6" height="16" fill="#b5452a"/>
+<text x="337.6" y="352" fill="#121212">0.033</text>
+<rect x="140" y="360" width="163.7" height="16" fill="#1b365d"/>
+<text x="309.7" y="372" fill="#121212">0.028</text>
+<rect x="140" y="380" width="31.2" height="16" fill="#3f6e5a"/>
+<text x="177.2" y="392" fill="#121212">0.005</text>
+<text x="130" y="442.0" text-anchor="end" fill="#121212">3% of days missing</text>
+<rect x="140" y="410" width="508.2" height="16" fill="#b5452a"/>
+<text x="654.2" y="422" fill="#121212">0.087</text>
+<rect x="140" y="430" width="443.2" height="16" fill="#1b365d"/>
+<text x="589.2" y="442" fill="#121212">0.076</text>
+<rect x="140" y="450" width="41.1" height="16" fill="#3f6e5a"/>
+<text x="187.1" y="462" fill="#121212">0.007</text>
+<text x="130" y="512.0" text-anchor="end" fill="#121212">5% of days missing</text>
+<rect x="140" y="480" width="620.0" height="16" fill="#b5452a"/>
+<text x="766.0" y="492" fill="#121212">0.107</text>
+<rect x="140" y="500" width="365.5" height="16" fill="#1b365d"/>
+<text x="511.5" y="512" fill="#121212">0.063</text>
+<rect x="140" y="520" width="131.4" height="16" fill="#3f6e5a"/>
+<text x="277.4" y="532" fill="#121212">0.023</text>
+</svg>

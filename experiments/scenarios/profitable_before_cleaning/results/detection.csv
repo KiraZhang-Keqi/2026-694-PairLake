@@ -1,0 +1,9 @@
+variant_id,check_name,severity,action,issues,tickers,rows_failed,passed_runs,example_result_id
+yf_clean_pit,high_low_consistent,minor,warn,4,3,4,1,1584
+yf_raw_survivors,high_low_consistent,minor,warn,3,2,3,1,1985
+yf_clean_pit,price_jump,major,quarantine,185,92,190,0,1612
+yf_clean_pit,price_jump,major,warn,1,1,1,1,1618
+yf_clean_pit,price_jump,minor,warn,13,8,13,0,1617
+yf_raw_survivors,price_jump,major,warn,269,154,313,1,2773
+yf_raw_survivors,price_jump,minor,warn,9,7,9,0,2018
+yf_raw_survivors,universe_filter,minor,warn,11,2,2111,0,2772

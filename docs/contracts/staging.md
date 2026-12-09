@@ -172,7 +172,13 @@ first and last row (or `delist_date`) with no row.
 |---|---|
 | `none` | leave the day missing; `ret_1d` on the next row spans the gap |
 | `ffill_1` | fill gaps of **1** day: copy previous `close`/`adj_close` into `open/high/low/close`, `volume = 0`, `is_filled = true`, `ret_1d = 0`; longer gaps stay missing |
-| `ffill_<n>` | same, up to `n` days (decided in #55) |
+| `ffill_<n>` | same, up to `n` days (not used: see decision below) |
+
+**Decision (#55, [experiments/gaps/](../../experiments/gaps/README.md)):** `clean` keeps `ffill_1`, every other
+profile `none`. In 2022–2024 every real gap of the yfinance data is a single day left by a quarantined price jump
+(max 0.8 % of a ticker's days); filling it keeps the series continuous and changes no verdict. On injected multi-day
+gaps, leaving the days missing changes fewer pair verdicts than forward-filling them (31 vs. 54 of 160 at 1 %
+missing days), so longer gaps stay missing and are logged.
 
 Every gap — filled or not — is logged as one DQ issue `(ticker, date_from, date_to)` so #69 can trace it
 to pairs. Days before a ticker's first row (late IPO) are not gaps.
