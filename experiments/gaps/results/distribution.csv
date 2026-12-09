@@ -1,0 +1,7 @@
+variant_id,tickers,with_gaps,missing_days,filled_rows,max_missing_pct,p99_missing_pct
+tiingo_clean_pit,190,1,112,1,14.8738,0.0
+tiingo_clean_survivors,187,1,112,1,14.8738,0.0
+yf_clean_pit,1160,40,79,75,0.7968,0.2656
+yf_clean_survivors,1159,40,79,75,0.7968,0.2656
+yf_raw_survivors,1159,0,0,0,0.0,0.0
+yf_splitadj_survivors,1159,0,0,0,0.0,0.0
