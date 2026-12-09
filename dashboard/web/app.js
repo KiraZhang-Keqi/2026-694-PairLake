@@ -253,6 +253,8 @@ async function pageHome() {
     api("pipeline", { latest: true }).catch(() => null),
   ]);
   const A = h?.stats.a, B = h?.stats.b, k = p?.kpis;
+  const standalone = !hasHero && o.variants === 1 ? o.standalone : null;
+  const hasComparisons = sc.length > 0;
   const dS = A?.sharpe != null && B?.sharpe != null ? B.sharpe - A.sharpe : null;
   const edgeGone = A?.sharpe > 0 && B?.sharpe != null && B.sharpe <= 0;
   const atRisk = o.pairs ? o.flipped / o.pairs : null;
@@ -261,7 +263,14 @@ async function pageHome() {
   if (dS != null && Math.abs(dS) < SAME) take.push(`Data controls leave the avg. Sharpe of traded pairs unchanged at <b>${fmt(B.sharpe)}</b>: the cleaning changes individual pair decisions, not the book's average.`);
   else if (dS != null) take.push(`Avg. Sharpe of traded pairs moves from <b>${fmt(A.sharpe)}</b> to <b>${fmt(B.sharpe)}</b> once all data controls apply${edgeGone
     ? `; <b class="dn">the uncontrolled edge does not survive</b>.` : A.sharpe > 0 ? ` (${share(dS / A.sharpe)}).` : "."}`);
-  take.push(`<b>${o.flipped} of ${o.pairs}</b> pairs (${share(atRisk)}) change trade decision depending on data handling.`);
+  if (standalone) {
+    take.push(`<b>${int(standalone.traded)} of ${int(standalone.pairs)}</b> pairs were traded for <b>${esc(standalone.variant_id)}</b>, with mean Sharpe <b>${fmt(standalone.sharpe)}</b> using the default backtest parameters.`);
+  }
+  if (hasComparisons) {
+    take.push(`<b>${o.flipped} of ${o.pairs}</b> pairs (${share(atRisk)}) change trade decision depending on data handling.`);
+  } else {
+    take.push("Data-quality impact on trading decisions has not been evaluated across data versions.");
+  }
   take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> runs failed or blocked` : "no failed runs"}` : ""}.`);
 
   const risks = sc.filter((s) => s.scenario_id !== "hero")
@@ -270,15 +279,20 @@ async function pageHome() {
   const sources = [...new Set(state.meta.variants.map((v) => v.source).filter(Boolean))];
 
   $app().innerHTML = `
-    ${header({ crumb: "Summary", title: "Research data integrity", lead: "Effect of data controls on the pairs research book." })}
+    ${header({ crumb: "Summary", title: "Research data integrity", lead: hasComparisons ? "Effect of data controls on the pairs research book." : "Research results for the selected formation window." })}
     <div data-tour="takeaways">${panel("Key takeaways", `<div class="answer"><ul class="bl">${take.map((b) => `<li>${b}</li>`).join("")}</ul></div>`,
       hasHero ? `<a href="#/stories/hero">Full impact analysis</a>` : "")}</div>
     <div style="margin-top:22px" data-tour="kpis">${kpis([
-      stat("Avg. Sharpe, uncontrolled", A ? fmt(A.sharpe) : "–", "naive vendor feed"),
-      stat("Avg. Sharpe, controlled", B ? fmt(B.sharpe) : "–", dS == null ? "" : Math.abs(dS) < SAME ? "unchanged" : `<span class="${tone(dS)}">Δ ${signed(dS)}</span>`),
-      stat("Decisions at risk", `${o.flipped}<span class="muted" style="font-size:16px;font-weight:500"> / ${o.pairs}</span>`, `${share(atRisk)} of pairs`,
+      stat("Avg. Sharpe, uncontrolled", A ? fmt(A.sharpe) : "–", hasComparisons ? "naive vendor feed" : "Not evaluated"),
+      stat(standalone ? "Avg. Sharpe, selected variant" : "Avg. Sharpe, controlled",
+        B ? fmt(B.sharpe) : standalone ? fmt(standalone.sharpe) : "–",
+        standalone ? esc(standalone.variant_id) : dS == null ? "" : Math.abs(dS) < SAME ? "unchanged" : `<span class="${tone(dS)}">Δ ${signed(dS)}</span>`),
+      stat("Decisions at risk",
+        hasComparisons ? `${o.flipped}<span class="muted" style="font-size:16px;font-weight:500"> / ${o.pairs}</span>` : "Not evaluated",
+        hasComparisons ? `${share(atRisk)} of pairs` : "Requires comparison variants",
         "Pair reaches a different gate, or its backtest changes sign, between data versions"),
-      stat("Pairs traded", B ? int(B.traded) : "–", A ? `${int(A.traded)} uncontrolled` : ""),
+      stat("Pairs traded", B ? int(B.traded) : standalone ? int(standalone.traded) : "–",
+        A ? `${int(A.traded)} uncontrolled` : standalone ? esc(standalone.variant_id) : ""),
       stat("DQ issues", int(o.issues), `${o.critical} critical`),
       stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${k.bad} runs failed / blocked</span>` : "0 runs failed") : ""),
     ])}</div>
@@ -321,8 +335,30 @@ function foot() {
 
 // ------------------------------------------------------------------ page: impact analysis
 async function pageStories(id) {
-  const scs = state.meta.scenarios;
-  if (!id || !scs.find((s) => s.scenario_id === id)) { location.replace(`#/stories/${scs[0].scenario_id}`); return; }
+  const scs = state.meta.scenarios || [];
+
+  if (!scs.length) {
+    $app().innerHTML = `
+      ${header({
+        crumb: "Impact analysis",
+        title: "Impact analysis",
+        lead: "How data-quality controls affect research conclusions."
+      })}
+      ${panel(
+        "No comparisons available",
+        `<p>No impact scenarios are available for the current data versions.</p>
+         <p>Historical pair analysis has been completed, but comparing
+         how data-quality controls change research decisions requires
+         additional data variants and scenario results.</p>`
+      )}
+      ${foot()}`;
+    return;
+  }
+
+  if (!id || !scs.find((s) => s.scenario_id === id)) {
+    location.replace(`#/stories/${scs[0].scenario_id}`);
+    return;
+  }
   const custom = state.custom && state.custom.id === id ? state.custom : null;
   const d = await api("story", { scenario: id, a: custom?.a, b: custom?.b });
   const s = d.scenario, A = d.stats.a, B = d.stats.b, a = d.a, b = d.b;

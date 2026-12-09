@@ -80,6 +80,26 @@ def files_for(con, table, variant_id, source_dir=None, window=None):
         label = f"{start}_{end}" + (f"__{suffix}" if suffix else "")
         return sorted(set(lake_files(con, f"{base}/window={label}/*.parquet")))
     windowed = lake_files(con, f"{base}/window=*/*.parquet")
+
+    # Prefer the complete parameter grid over diagnostic subsets
+    # for the same signal window.
+    if table == "signals" and windowed:
+        grid_windows = set()
+        for file in windowed:
+            match = WINDOW_PATH.search(str(file))
+            if match and "__grid/" in str(file):
+                grid_windows.add(match.group(1, 2))
+
+        if grid_windows:
+            windowed = [
+                file for file in windowed
+                if (
+                    (match := WINDOW_PATH.search(str(file))) is None
+                    or match.group(1, 2) not in grid_windows
+                    or "__grid/" in str(file)
+                )
+            ]
+
     return sorted(set(windowed or lake_files(con, f"{base}/*.parquet")))
 
 
