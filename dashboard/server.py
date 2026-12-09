@@ -29,10 +29,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from auth import configure_auth
 from data import STAGES, Source
 
 WEB = Path(__file__).resolve().parent / "web"
 app = FastAPI(title="PairLake dashboard", docs_url="/api/docs", openapi_url="/api/openapi.json")
+configure_auth(app)
 
 
 def rec(df):

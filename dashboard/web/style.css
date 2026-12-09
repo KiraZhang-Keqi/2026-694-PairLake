@@ -66,6 +66,7 @@ b, strong { font-weight: 600; }
 .topbar-right { display: flex; align-items: center; gap: 6px; }
 .icon-btn { width: 28px; height: 28px; border: 1px solid #34507a; background: transparent; cursor: pointer; font-size: 13px; color: #c9d3e1; }
 .icon-btn:hover { color: #fff; border-color: #a9b6c9; }
+.logout-btn { width: auto; padding: 0 8px; }
 .source-pill { font: 600 11.5px var(--font); padding: 0 10px; height: 28px; border: 1px solid #34507a; background: transparent;
   color: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .source-pill::before { content: ""; width: 7px; height: 7px; background: #3cc276; }

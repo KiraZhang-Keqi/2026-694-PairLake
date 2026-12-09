@@ -163,6 +163,8 @@ services:
       DASHBOARD_DATA: demo
       DEMO_DB: /opt/warehouse/issue60-demo.duckdb
       WAREHOUSE_DB: /opt/warehouse/not-a-warehouse.duckdb
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-true}
     ports:
       - "8502:8501"
     volumes:

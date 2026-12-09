@@ -41,3 +41,20 @@ make curated VARIANT=yf_clean_survivors && make impact && make summaries
 
 The `dashboard/` folder is bind-mounted, so code edits show up after a browser refresh. Rebuild only when
 the Dockerfile changes. Fonts load from Google Fonts and fall back to system fonts offline.
+
+## Shared-password access
+
+Set `DASHBOARD_PASSWORD` to a strong, randomly generated shared password. An unset or empty password prevents the
+dashboard from starting. Do not commit the password or include it in commands or logs. For the normal local Compose
+dashboard, put it in the ignored `infra/.env`. For `make demo`, export `DASHBOARD_PASSWORD` in the shell instead;
+the isolated demo uses the example environment rather than `infra/.env`.
+
+Cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` by default. For local HTTP testing only, set
+`DASHBOARD_COOKIE_SECURE=false` in `infra/.env`, or export it for `make demo`. Never disable it on a public service;
+serve the dashboard over HTTPS. On Render, set `DASHBOARD_PASSWORD` under the service's **Environment** settings;
+leave `DASHBOARD_COOKIE_SECURE` unset (or set it to `true`) and deploy the updated configuration.
+
+Sessions expire after 12 hours and are stored in the application process. Logging out revokes the session; a service
+restart also signs everyone out. Run a single application worker so navigation requests share the same sessions.
+The password is shared, so distribute it privately and change it when access should be revoked. There is no built-in
+login rate limiting; use a high-entropy password and consider rate limiting before wider public exposure.
