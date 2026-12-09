@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 354" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="12" role="img" aria-label="Survivorship: today's tickers only vs. point-in-time universe">
+<rect width="860" height="354" fill="#fff"/>
+<text x="0" y="18" font-size="15" font-weight="700" fill="#121212">Survivorship: today's tickers only vs. point-in-time universe</text>
+<text x="0" y="38" fill="#6f6e68">Same code, gates and parameters; only the data variant differs (formation 2022–23, test 2024)</text>
+<rect x="0" y="50" width="12" height="12" fill="#b5452a"/><text x="18" y="60" fill="#121212">yf_clean_survivors (before)</text>
+<rect x="300" y="50" width="12" height="12" fill="#1b365d"/><text x="318" y="60" fill="#121212">yf_clean_pit (after)</text>
+<text x="0" y="84" font-weight="700" fill="#121212">Pairs passing each gate</text>
+<text x="222" y="118" text-anchor="end" fill="#121212">pass correlation</text>
+<rect x="230" y="94" width="560.0" height="18" fill="#b5452a"/>
+<text x="796.0" y="108" fill="#121212">160</text>
+<rect x="230" y="116" width="560.0" height="18" fill="#1b365d"/>
+<text x="796.0" y="130" fill="#121212">160</text>
+<text x="222" y="172" text-anchor="end" fill="#121212">pass cointegration</text>
+<rect x="230" y="148" width="91.0" height="18" fill="#b5452a"/>
+<text x="327.0" y="162" fill="#121212">26</text>
+<rect x="230" y="170" width="91.0" height="18" fill="#1b365d"/>
+<text x="327.0" y="184" fill="#121212">26</text>
+<text x="222" y="226" text-anchor="end" fill="#121212">traded</text>
+<rect x="230" y="202" width="91.0" height="18" fill="#b5452a"/>
+<text x="327.0" y="216" fill="#121212">26</text>
+<rect x="230" y="224" width="91.0" height="18" fill="#1b365d"/>
+<text x="327.0" y="238" fill="#121212">26</text>
+<text x="0" y="300" font-weight="700" fill="#121212">Verdict changes: 10 pairs, by stage reached (before → after)</text>
+<text x="222" y="322" text-anchor="end" fill="#121212">not in universe → same_sector</text>
+<rect x="230" y="310" width="560.0" height="18" fill="#6f6e68"/>
+<text x="796.0" y="322" fill="#121212">10</text>
+</svg>
