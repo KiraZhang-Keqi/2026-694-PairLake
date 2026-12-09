@@ -1,0 +1,3 @@
+variant_id,screened,correlated,cointegrated,traded,avg_sharpe,median_return,trades
+tiingo_clean_survivors,8034,160,26,26,-0.2940016179557533,-0.020839867878297336,90
+yf_clean_survivors,7974,160,26,26,-0.2940017578191251,-0.020839899460971922,90

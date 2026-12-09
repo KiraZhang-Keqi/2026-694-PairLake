@@ -51,6 +51,15 @@ warehouse:
 curated:
 	$(COMPOSE) exec -T airflow-scheduler python warehouse/load_curated.py --variant $(VARIANT)
 
+# #73: cross-source reconciliation (Tiingo vs. yfinance) -> meta.dq_check_results; run before `make impact`
+.PHONY: source-check scenario-report
+source-check:
+	$(COMPOSE) exec -T airflow-scheduler python -m dq.source_check $(ARGS)
+
+# #53/#72/#73/#76: before/after evidence of one scenario -> experiments/scenarios/<name>/results/  (S=split|source|survivorship|hero)
+scenario-report:
+	$(COMPOSE) exec -T airflow-scheduler python experiments/scenarios/report.py $(S)
+
 # #69: DQ issue -> affected pairs -> verdict change, every scenario in config/scenarios.yml
 impact:
 	$(COMPOSE) exec -T airflow-scheduler python -m dq.impact

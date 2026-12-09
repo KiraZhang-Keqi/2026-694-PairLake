@@ -8,6 +8,7 @@
 | `raw_checks.py` | raw-layer checks on one ingestion of `raw/prices` (DAG tasks `validate_schema`, `quality_checks_raw`) |
 | `selftest.py` | proves pandas == Spark and writes one quarantine example to MinIO |
 | `variants.py` | `config/variants.yml` → `meta.data_variants` (#67) |
+| `source_check.py` | cross-source check `source_disagreement`: Tiingo vs. yfinance per ticker-day (#73) |
 
 ## Concepts
 
