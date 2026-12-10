@@ -177,7 +177,7 @@ function zSpecs(rows, issues, a, b) {
   const data = rows.map((r) => ({ ...r, variant: vname(r.variant_id), z: Math.max(-6, Math.min(6, r.zscore ?? NaN)) }))
     .filter((r) => !Number.isNaN(r.z));
   const color = { field: "variant", type: "nominal", title: null, scale: AB(a, b), sort: [vname(a), vname(b)] };
-  const x = { field: "trade_date", type: "temporal", title: null, axis: { format: "%b %Y", labelAngle: 0, tickCount: 8 } };
+  const x = { field: "trade_date", type: "temporal", title: null, axis: { format: "%b %Y", labelAngle: 0, tickCount: "month" } };
   const hover = { name: "hover", select: { type: "point", fields: ["trade_date"], nearest: true, on: "pointerover", clear: "pointerout" } };
   const marks = issues.map((m) => ({ ...m, what: `${cname(m.check)} · ${m.ticker}` }));
   const zchart = {
@@ -271,7 +271,7 @@ async function pageHome() {
   } else {
     take.push("Data-quality impact on trading decisions has not been evaluated across data versions.");
   }
-  take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> runs failed or blocked` : "no failed runs"}` : ""}.`);
+  take.push(`<b>${int(o.issues)}</b> DQ issues logged (${o.critical} critical)${k ? `; <b>${int(k.quarantined)}</b> rows quarantined; ${k.bad ? `<b class="dn">${k.bad}</b> ${k.bad === 1 ? "run" : "runs"} failed or blocked` : "no failed runs"}` : ""}.`);
 
   const risks = sc.filter((s) => s.scenario_id !== "hero")
     .map((s) => ({ ...s, c: o.scenarios[s.scenario_id] || { affected: 0, flipped: 0 } }))
@@ -294,7 +294,7 @@ async function pageHome() {
       stat("Pairs traded", B ? int(B.traded) : standalone ? int(standalone.traded) : "–",
         A ? `${int(A.traded)} uncontrolled` : standalone ? esc(standalone.variant_id) : ""),
       stat("DQ issues", int(o.issues), `${o.critical} critical`),
-      stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${k.bad} runs failed / blocked</span>` : "0 runs failed") : ""),
+      stat("Rows quarantined", k ? int(k.quarantined) : "–", k ? (k.bad ? `<span class="dn">${plural(k.bad, "run")} failed / blocked</span>` : "0 runs failed") : ""),
     ])}</div>
 
     <div class="grid g-main" style="margin-top:28px">
@@ -591,9 +591,10 @@ async function issueDetail(id) {
       ${x.variant_id ? `<dt>Data version</dt><dd>${esc(vname(x.variant_id))}</dd>` : ""}
       ${x.quarantine_path ? `<dt>Quarantined rows</dt><dd><code>${esc(x.quarantine_path)}</code></dd>` : ""}
     </dl>
-    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Pairs exposed: ${new Set(d.impact.map((r) => r.pair_id)).size} · decisions changed: ${d.impact.filter((r) => r.verdict_changed).length}</div>
+    ${d.impact.length ? `<div style="font-weight:650;margin:4px 0 8px">Pairs exposed: ${new Set(d.impact.map((r) => r.pair_id)).size} · decisions changed: ${new Set(d.impact.filter((r) => r.verdict_changed).map((r) => r.pair_id)).size}</div>
       ${table([
         { label: "Pair", html: (r) => `<span class="pair-link">${esc(r.pair_id)}</span>` },
+        { label: "Compared with", html: (r) => esc(vname(r.baseline_variant_id)) },
         { label: "Hit during", html: (r) => esc(r.stage_affected === "screening" ? "screening (formation window)" : "trading (test window)") },
         { label: "With issue", html: (r) => `${esc(STAGE[r.stage_before] || r.stage_before)} <span class="muted mono">${fmt(r.sharpe_before)}</span>` },
         { label: "Issue handled", html: (r) => `${esc(STAGE[r.stage_after] || r.stage_after)} <span class="muted mono">${fmt(r.sharpe_after)}</span>` },
