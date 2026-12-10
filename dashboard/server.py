@@ -352,11 +352,22 @@ STEPS = [  # DAG order; a task belongs to the first step whose prefix it starts 
     ("clean", ("clean_prices",)),
     ("adjust", ("adjust_prices", "calendar")),
     ("load_prices", ("init_db", "load_prices")),
-    ("pairs", ("pairs",)),
+    ("pairs", ("pairs", "pair_", "run_variant_")),   # pair_variants.py, run by Airflow task run_variant_<id>
     ("load_curated", ("load_curated",)),
     ("impact", ("dq_impact",)),
     ("refresh", ("refresh_summaries",)),
 ]
+
+
+def same_job(task_id):
+    """One key per job, so a later run replaces an earlier one in "latest run per task".
+
+    pairlake_variants run ids carry the Airflow run id, which ends up after a dot in task_id
+    (load_curated_<id>.manual__...): drop it. The Airflow task run_variant_<id> runs pair_variants.py,
+    which logs its own run as pair_variants.
+    """
+    base = str(task_id or "").split(".", 1)[0]
+    return "pair_variants" if base.startswith("run_variant_") else base
 
 
 def step_of(task_id):
@@ -399,7 +410,8 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
         r = r[r.day == run_day]
     keep = set(r.sort_values("started_at").groupby("task_id").run_id.last()) if latest else set(r.run_id)
     if latest:  # a failure that a later retry or rerun fixed is no longer a problem
-        last = r.sort_values("started_at").groupby(["task_id", "variant_id"], dropna=False).tail(1).index
+        last = (r.assign(job=r.task_id.map(same_job)).sort_values("started_at")
+                .groupby(["job", "variant_id"], dropna=False).tail(1).index)
         r = r[r.index.isin(last)]  # keeps newest-first order
     i = issues[issues.run_id.isin(keep)]
     if variant:
@@ -437,7 +449,9 @@ def pipeline(variant: str | None = None, run_day: str | None = None, latest: boo
     rcols = ["status", "task_id", "variant_id", "started_at", "duration_s", "rows_in", "rows_out", "rows_quarantined",
              "error"]
     return {"live": s.meta_live(), "filters": filters, "kpis": kpis, "steps": steps, "issues": rec(i[icols]),
-            "passrate": passrate, "runs": rec(r[rcols].head(300))}
+            "passrate": passrate,
+            # show load_curated_<id>, not load_curated_<id>.manual__... (Airflow run id in pairlake_variants run ids)
+            "runs": rec(r.assign(task_id=r.task_id.map(lambda t: str(t).split(".", 1)[0] if t else t))[rcols].head(300))}
 
 
 @app.get("/api/issue")
